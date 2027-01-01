@@ -49,6 +49,16 @@ class Orient {
     return cur_;
   }
 
+  // 화면의 오른쪽(gx)과 아래쪽(gy)으로 당기는 중력. rotation은 1이나 3. 방향을 모르면 아래로 1
+  void gravity(float x, float y, int rotation, float &gx, float &gy) const {
+    gx = 0;
+    gy = 1;
+    if (!valid) return;
+    float s = rotation == 3 ? -1 : 1;
+    gx = (y * ux - x * uy) * nz * s;
+    gy = (x * ux + y * uy) * s;
+  }
+
   // 그 자세에서 글자가 바로 보이는 화면 회전값. 1과 3이 가로, 0과 2가 세로
   int rotation(Pose p) const {
     switch (p) {

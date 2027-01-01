@@ -5,6 +5,7 @@
 #include <LovyanGFX.hpp>
 #include <cassert>
 #include "../firmware/desk_status/ui.h"
+#include "../firmware/desk_status/anim.h"
 #include "../firmware/desk_status/orient.h"
 #include "../firmware/desk_status/parse.h"
 #include "../firmware/desk_status/sensor_math.h"
@@ -159,7 +160,7 @@ int main(int argc, char **argv) {
   auto land = [&] { g.setBuffer(frame, 240, 135, 16); };
   auto port = [&] { g.setBuffer(frame, 135, 240, 16); };
   land();
-  ui::check(g, true, 0x6B, true, 0x77, 2048, "v0.2.1"); save(g, "01-check");
+  ui::check(g, true, 0x6B, true, 0x77, 2048, "v0.3.0"); save(g, "01-check");
   ui::calibrate(g, 0, true, 60); save(g, "02-cal-stand"); ui::calibrate(g, 1, false, 0); save(g, "03-cal-lie");
   ui::setup(g, "Desk-3F2A", "48213907", false); save(g, "04-setup");
   ui::setup(g, "Desk-3F2A", "48213907", true); save(g, "04-setup-usb");
@@ -193,5 +194,36 @@ int main(int argc, char **argv) {
   ui::weather(g, m); save(g, "13-weather-land");
   m.code = 2; m.hpaDelta3h = -2.3f; m.temp = 24; ui::weather(g, m); save(g, "14-weather-land");
   m.hasWeather = false; m.hpa = NAN; m.wifi = false; m.wifiFailed = true; ui::weather(g, m); save(g, "15-weather-fail");
+
+  {  // 애니메이션 시험: 60장/초로 돌리면서 중간 장면을 뽑는다
+    static uint16_t page[2][240 * 135];
+    Model w = m;
+    w.hasWeather = true; w.temp = 24; w.hpa = 1014; w.weatherAge = 60;
+    anim::Show show;
+    CHECK(show.has(anim::SKY) && !show.has(anim::SLIDE));
+    for (int i = 0; i < 2; i++) { g.setBuffer(page[i], 240, 135, 16); anim::drawPage(g, i, w); show.pages[i] = page[i]; }
+    CHECK(show.has(anim::SLIDE));
+    g.setBuffer(frame, 240, 135, 16);
+    const float AT[anim::SCENES][2] = {{0.5f, 3}, {0.5f, 3}, {2.08f, 2.25f}, {0.5f, 2.72f}, {2.5f, 7}};
+    for (int s = 0; s < anim::SCENES; s++) {
+      show.enter(s);
+      for (int i = 0, k = 0; i < 600; i++) {
+        float t = i / 60.0f;
+        show.draw(g, s, t, 1 / 60.0f, 0.5f, 0.85f, w, i < 60 ? 0 : 60);
+        if (k < 2 && t >= AT[s][k]) { char n[16]; snprintf(n, sizeof n, "2%d-anim-%c", s, 'a' + k++); save(g, n); }
+      }
+    }
+  }
+  // 공이 구르는 방향: 센서 축이 어느 쪽이든, 화면 오른쪽을 내리면 오른쪽으로
+  for (int nz : {1, -1}) for (int q = 0; q < 4; q++) {
+    Orient o;
+    float ux = q == 0 ? 1 : q == 2 ? -1 : 0, uy = q == 1 ? 1 : q == 3 ? -1 : 0, gx, gy;
+    CHECK(o.calibrate(ux, uy, 0, 0, nz));
+    o.gravity(ux, uy, 1, gx, gy); CHECK(fabsf(gx) < 0.01f && gy > 0.99f);
+    o.gravity(-ux, -uy, 3, gx, gy); CHECK(fabsf(gx) < 0.01f && gy > 0.99f);
+    // 오른쪽 r = (uy, -ux) * nz. 오른쪽을 아래로 내리면 센서는 왼쪽이 위라고 읽는다
+    o.gravity(-uy * nz, ux * nz, 1, gx, gy); CHECK(gx > 0.99f && fabsf(gy) < 0.01f);
+    o.gravity(-uy * nz, ux * nz, 3, gx, gy); CHECK(gx < -0.99f);
+  }
   puts("ok");
 }

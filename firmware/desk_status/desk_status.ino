@@ -14,7 +14,7 @@
 
 static board::Display lcd;
 static LGFX_Sprite canvas;
-static uint16_t frame[240 * 135];  // 가로와 세로가 같은 버퍼를 나눠 쓴다
+alignas(4) static uint16_t frame[240 * 135];  // 가로와 세로가 같은 버퍼를 나눠 쓴다
 static board::Imu imu;
 static board::Barometer baro;
 static Orient orient;
@@ -68,6 +68,78 @@ static void calibrate() {
   delay(1000);
 }
 
+// 애니메이션 시험: 초당 60장을 목표로 장면을 차례로 보여 주며 실제 간격을 잰다. 설정 화면에서 켜고 끈다.
+// 한 장을 보내는 데 13ms(40MHz)가 걸려서, 메모리가 되면 버퍼 두 개로 보내는 동안 다음 장을 그린다.
+// BOOT 짧게: 다음 장면 · 1초: 끝내기
+static void animate(int rotation) {
+  constexpr uint32_t STEP = 16667;
+  uint16_t *buf[2] = {frame, nullptr}, *page[2];
+  if (heap_caps_get_free_size(MALLOC_CAP_DMA) > sizeof frame + 50000) buf[1] = (uint16_t *)heap_caps_malloc(sizeof frame, MALLOC_CAP_DMA);
+  anim::Show show;
+  Model m = net::snapshot();
+  m.hpa = hpa;
+  for (int i = 0; i < 2; i++) {
+    show.pages[i] = page[i] = (uint16_t *)heap_caps_malloc(sizeof frame, MALLOC_CAP_SPIRAM);
+    if (!page[i]) continue;
+    canvas.setBuffer(page[i], anim::W, anim::H, 16);
+    anim::drawPage(canvas, i, m);
+  }
+  if (rotation != 3) rotation = 1;
+  lcd.setRotation(rotation);
+  lcd.startWrite();
+  float gx = 0, gy = 1;
+  int cur = 0, frames = 0, fps = 0;
+  uint32_t start = millis(), next = micros(), sent = next, began = next, second = next, drawUs = 0, downAt = 0;
+  bool first = true;
+  show.enter(portal::demo.scene);
+  while (portal::demo.on && millis() - start < 300000) {
+    if (board::pressed()) { if (!downAt) downAt = millis() | 1; else if (millis() - downAt > 1000) break; }
+    else if (downAt) { if (millis() - downAt > 30) portal::demo.next = true; downAt = 0; }
+    int scene = portal::demo.scene;
+    uint32_t now = micros();
+    if (portal::demo.next || now - began > anim::SCENE_S * 1e6f || !show.has(scene)) {
+      portal::demo.next = false;
+      console.printf("anim %d: %.1f fps, worst %.1f ms, draw %u us, %s\n", scene, portal::demo.stat[scene].fps, portal::demo.stat[scene].worst, (unsigned)drawUs, buf[1] ? "two buffers" : "one buffer");
+      do scene = (scene + 1) % anim::SCENES; while (!show.has(scene));
+      portal::demo.scene = scene;
+      show.enter(scene);
+      began = second = now;
+      frames = fps = 0;
+      first = true;
+    }
+    float x, y, z;
+    if (scene == anim::BALLS && imu.read(x, y, z)) {
+      float a, b;
+      orient.gravity(x, y, rotation, a, b);
+      gx += (a - gx) * 0.4f;
+      gy += (b - gy) * 0.4f;
+    }
+    canvas.setBuffer(buf[cur], anim::W, anim::H, 16);
+    show.draw(canvas, scene, (now - began) / 1e6f, first ? STEP / 1e6f : (now - sent) / 1e6f, gx, gy, m, fps);
+    drawUs = micros() - now;
+    lcd.waitDMA();
+    next += STEP;
+    if ((int32_t)(micros() - next) > (int32_t)STEP) next = micros();  // 많이 늦었으면 따라잡으려 하지 않는다
+    for (int32_t left; (left = next - micros()) > 0;) if (left > 2000) delay(1); else delayMicroseconds(left);
+    now = micros();
+    lcd.pushImageDMA(0, 0, anim::W, anim::H, (lgfx::swap565_t *)buf[cur]);
+    if (buf[1]) cur ^= 1; else lcd.waitDMA();
+    anim::Stat &s = portal::demo.stat[scene];
+    if (!first) { s.worst = fmaxf(s.worst, (now - sent) / 1000.0f); frames++; }
+    else { s.worst = 0; second = now; }
+    first = false;
+    sent = now;
+    if (now - second >= 1000000) { s.fps = frames * 1e6f / (now - second); fps = s.fps + 0.5f; frames = 0; second = now; }
+    if (!(frames & 15)) delay(1);  // 다른 태스크가 밀리지 않게
+  }
+  lcd.waitDMA();
+  lcd.endWrite();
+  portal::demo.on = false;
+  waitRelease();
+  for (uint16_t *p : {buf[1], page[0], page[1]}) free(p);
+  canvas.setBuffer(frame, anim::W, anim::H, 16);
+}
+
 // 보드의 Wi-Fi를 열고 설정을 기다린다. USB로 꽂은 폰이나 컴퓨터에서 넣어도 된다
 static void setupWifi() {
   char ssid[16], pass[12];
@@ -78,6 +150,7 @@ static void setupWifi() {
   show();
   portal::openAp(ssid, pass);
   while (!portal::take(config)) {
+    if (portal::demo.on) { animate(1); setRotation(1); drawn = -1; }
     int phone = usblink::phone();
     if (phone != drawn) { drawn = phone; ui::setup(canvas, ssid, pass, phone); show(); }
     if (config.ssid.length() && board::pressed()) { waitRelease(); break; }  // 그만두기
@@ -133,6 +206,11 @@ void loop() {
   uint32_t now = millis();
 
   if (portal::take(config)) dirty = true;
+  if (portal::demo.on) {
+    animate(rotation);
+    pageAt = now = millis();
+    dirty = true;
+  }
 
   float x, y, z;
   if (imu.read(x, y, z)) {

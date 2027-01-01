@@ -9,6 +9,7 @@
 #include <lwip/sockets.h>
 #include <mutex>
 #include <vector>
+#include "anim.h"
 #include "config.h"
 #include "net.h"
 #include "parse.h"
@@ -22,6 +23,13 @@ static std::mutex lock;
 static Config cfg;
 static bool saved = false, loader = false, scanning = false, apOn = false, failed = false;
 static std::vector<Found> found;
+
+// 애니메이션 시험. 메인 루프(desk_status.ino의 animate)가 돌리고 잰 값을 여기에 남긴다
+static struct {
+  volatile bool on = false, next = false;
+  volatile int scene = 0;
+  anim::Stat stat[anim::SCENES];
+} demo;
 
 // 연결을 시도하는 중에는 칩이 찾기를 거절하므로 잠깐 멈췄다가 끝나면 다시 연결한다
 static void startScan() {
@@ -90,6 +98,17 @@ static String api(const char *line) {
       net::reason = 0;
       saved = true;
       if (!apOn) net::apply(c);  // 보드의 Wi-Fi가 열려 있으면 그것을 닫은 뒤에(setupWifi)
+    }
+  } else if (!strncmp(line, "demo", 4)) {  // demo on · off · next, 그냥 demo는 지금 상태
+    if (!strcmp(line, "demo on")) { for (auto &s : demo.stat) s = {}; demo.scene = 0; demo.on = true; }
+    else if (!strcmp(line, "demo off")) demo.on = false;
+    else if (!strcmp(line, "demo next")) demo.next = true;
+    d["on"] = demo.on;
+    d["scene"] = demo.scene;
+    JsonArray a = d["scenes"].to<JsonArray>();
+    for (int i = 0; i < anim::SCENES; i++) {
+      JsonArray r = a.add<JsonArray>();
+      r.add(anim::NAMES[i]); r.add(roundf(demo.stat[i].fps * 10) / 10); r.add(roundf(demo.stat[i].worst * 10) / 10);
     }
   } else if (!strcmp(line, "loader")) loader = true;
   else { d["ok"] = false; d["err"] = "what"; }

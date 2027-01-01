@@ -69,7 +69,7 @@ footer a{color:var(--sub)}
  * 우리 펌웨어(0.2.0부터)는 303A:4021 "Desk Status"로 보인다. 설정은 명령을 주고받아 바로 하고(talk), 업데이트할 때는 loader 명령으로
  * 다운로드 모드로 넘긴다. 칩의 포트를 전에 허용했으면 다시 고르지 않아도 이어진다. 0.1.0은 칩의 포트(303A:1001)로 바로 보인다.
  */
-const CHIP = {vendorId: 0x303A, productId: 0x1001}, FACTORY = 0x239A, BUILD = 3, OURS = {vendorId: 0x303A, productId: 0x4021};
+const CHIP = {vendorId: 0x303A, productId: 0x1001}, FACTORY = 0x239A, BUILD = 4, OURS = {vendorId: 0x303A, productId: 0x4021};
 const $ = id => document.getElementById(id);
 const esc = t => String(t).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -103,10 +103,16 @@ function draw() {
   else if (v.phase === 'board') {
     const i = board.info, old = L && L.version !== i.fw, set = i.wifi !== 'off';
     c.innerHTML = ART + '<h2>보드를 찾았어요</h2><p class="cap">' + (v.msg ? esc(v.msg) : '설치된 버전 ' + esc(i.fw) + (L ? old ? ' · 새 버전 ' + esc(L.version) : ' · 최신' : '')) + '</p>'
-      + (old && set ? btn('업데이트', 'update()', true) + btn('설정하기', 'settings()') : btn('설정하기', 'settings()', true) + (old ? btn('업데이트', 'update()') : '<button class="lnk" onclick="update()">펌웨어 다시 넣기</button>')) + why;
+      + (old && set ? btn('업데이트', 'update()', true) + btn('설정하기', 'settings()') : btn('설정하기', 'settings()', true) + (old ? btn('업데이트', 'update()') : '<button class="lnk" onclick="update()">펌웨어 다시 넣기</button>'))
+      + '<button class="lnk" onclick="tryDemo()">애니메이션 시험</button>' + why;
   } else if (v.phase === 'setup') {
     c.innerHTML = '<div id="setup"></div><button class="lnk" onclick="back()">뒤로</button>';
     import('./setup.js').then(m => m.setup($('setup'), board.ask)).catch(e => { V = {phase: 'start', msg: '보드가 대답하지 않아요. 선을 다시 꽂고 해 보세요', why: whyText(e)}; draw(); });
+  }
+  else if (v.phase === 'demo') {
+    c.innerHTML = '<div id="demo"></div><button class="lnk" onclick="back()">끝내기</button>';
+    import('./setup.js').then(m => m.demo($('demo'), board.ask)).then(stop => { stopDemo = stop; }, e => {
+      V = e.message === 'old' ? {phase: 'board', msg: '애니메이션 시험은 새 버전에 있어요. 먼저 업데이트를 눌러 주세요'} : {phase: 'start', msg: '보드가 대답하지 않아요. 선을 다시 꽂고 해 보세요', why: whyText(e)}; draw(); });
   }
   else if (v.phase === 'again') c.innerHTML = ART + '<h2>한 번만 더 골라 주세요</h2><p class="cap">보드가 펌웨어를 받을 준비를 마쳤어요.<br>이제 목록에 <b>USB JTAG/serial</b>로 나와요.</p>' + btn('보드 고르기', "connect(undefined, '" + (v.then || '') + "')", true);
   else if (v.phase === 'factory') c.innerHTML = '<h2>버튼을 한 번 눌러 주세요</h2><p class="cap">' + (v.why ? '보드가 자동으로 바뀌지 않았어요.<br>' : '') + '처음 한 번만 이렇게 하면 돼요.</p>' + BOOT
@@ -281,7 +287,9 @@ window.connect = async (auto, then) => {
   if (V.phase === 'again' && auto !== true) connect(true, then);      // 전에 허용한 적이 있으면 고르지 않아도 된다
 };
 window.settings = () => { V = {phase: 'setup'}; draw(); };
-window.back = async () => { try { board.info = await board.ask('info'); V = {phase: 'board'}; } catch (e) { V = {phase: 'start', msg: '보드가 대답하지 않아요. 다시 연결해 주세요'}; } draw(); };
+let stopDemo = null;
+window.tryDemo = () => { V = {phase: 'demo'}; draw(); };
+window.back = async () => { if (stopDemo) { await stopDemo(); stopDemo = null; } try { board.info = await board.ask('info'); V = {phase: 'board'}; } catch (e) { V = {phase: 'start', msg: '보드가 대답하지 않아요. 다시 연결해 주세요'}; } draw(); };
 /* 다 넣은 뒤: 다시 켜진 보드를 전에 허용했으면 바로, 아니면 골라서 설정으로 */
 window.next = async () => { await connect(await known(OURS) ? true : undefined, 'setup'); };
 /* 우리 펌웨어가 도는 보드를 다운로드 모드로 넘기고 이어서 넣는다 */
@@ -430,7 +438,7 @@ loadLatest();
 if (HOW) {
   const io = IO, auto = () => { if (['start', 'again', 'factory'].includes(V.phase)) connect(true, V.then); };
   io.addEventListener('connect', () => setTimeout(auto, 600));
-  io.addEventListener('disconnect', () => { if (['ready', 'board', 'setup'].includes(V.phase)) { board = null; V = {phase: 'start', msg: '선이 빠졌어요. 다시 꽂으면 이어서 해요'}; draw(); } });
+  io.addEventListener('disconnect', () => { if (['ready', 'board', 'setup', 'demo'].includes(V.phase)) { board = null; stopDemo = null; V = {phase: 'start', msg: '선이 빠졌어요. 다시 꽂으면 이어서 해요'}; draw(); } });
   auto();
 }
 </script>

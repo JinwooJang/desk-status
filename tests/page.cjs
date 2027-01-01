@@ -28,6 +28,11 @@ const API = `(() => {
     if (line === 'scan') { s.busy = 2; s.scanned = true; return {ok: true}; }
     if (line === 'nets') { if (s.busy) s.busy--; return {ok: true, busy: !!s.busy, failed: false, nets: s.scanned && !s.busy ? NETS : []}; }
     if (line.startsWith('save ')) { const o = JSON.parse(line.slice(5)); s.sent = o; if (o.ssid !== s.cfg.ssid) s.cfg.pass = ''; Object.assign(s.cfg, o); s.wifi = 'try'; return {ok: true}; }
+    if (line.startsWith('demo') && !s.old) {
+      const d = s.demo = s.demo || {on: false, scene: 0, n: 0};
+      if (line === 'demo on') { d.on = true; d.scene = d.n = 0; } else if (line === 'demo off') d.on = false; else if (line === 'demo next') d.scene++; else d.n++;
+      return {ok: true, on: d.on, scene: d.scene, scenes: ['기울이면 구르는 공', '흐르는 글자', '화면 넘기기', '초당 장수 비교', '움직이는 날씨'].map((n, i) => [n, i < d.scene || d.n && i === d.scene ? 59.9 - i : 0, i < d.scene || d.n && i === d.scene ? 17.2 + i : 0])};
+    }
     if (line === 'loader') { window.__f.toChip(); return {ok: true}; }
     return {ok: false, err: 'what'};
   };
@@ -78,6 +83,7 @@ const init = () => {
   const base = 'http://127.0.0.1:' + srv.address().port + '/';
   const open = async () => { const p = await ctx.newPage(); p.on('pageerror', e => errs.push(String(e))); await p.goto(base); await p.waitForFunction(() => /\d/.test(document.getElementById('latest').textContent)); return p; };
   const see = (p, t) => p.waitForFunction(x => document.getElementById('card').innerText.includes(x), t, WAIT);
+  const see2 = (p, t) => p.waitForFunction(x => document.getElementById('c').innerText.includes(x), t, WAIT);
   const shot = (p, n) => SHOTS && p.screenshot({path: path.join(SHOTS, 'page-' + n + '.png'), fullPage: true});
   const L = JSON.parse(fs.readFileSync(path.join(ROOT, 'latest.json'))), img = fs.readFileSync(path.join(ROOT, L.file));
   // 같은 보드(플래시 내용 그대로)를 새로 연 것처럼 처음 화면으로
@@ -122,6 +128,13 @@ const init = () => {
   await p.click('.chip:has-text("직접 입력")'); await p.fill('#dsl', '24.47; 54.37'); await p.click('text=저장하고 연결'); await see(p, '처럼 적어');
   await p.fill('#dsl', '24.47, 54.37'); await p.click('text=저장하고 연결'); await see(p, '이제 보드 화면을');
   assert.deepStrictEqual(await p.evaluate(() => __s.sent), {ssid: '집 와이파이', lat: 24.47, lon: 54.37, feed: ''});
+  // 애니메이션 시험: 켜고, 잰 값이 보이고, 나가면 꺼진다
+  await p.click('text=뒤로'); await see(p, '최신'); await p.click('text=애니메이션 시험'); await see(p, '59.9장'); assert(await p.evaluate(() => __s.demo.on));
+  await p.click('text=다음 장면'); await see(p, '58.9장'); await see(p, '가장 긴 간격 18.2ms'); await shot(p, '12-demo');
+  await p.evaluate(() => { __s.demo.on = false; }); await p.click('text=다시 시작'); await see(p, '재는 중');
+  await p.click('text=끝내기'); await see(p, '설정하기'); assert(!(await p.evaluate(() => __s.demo.on)));
+  // 시험이 없는 옛 버전이면 업데이트 안내
+  await p.evaluate(() => { __s.old = true; }); await p.click('text=애니메이션 시험'); await see(p, '먼저 업데이트를');
   },
   async () => {
   let p;
@@ -143,7 +156,8 @@ const init = () => {
   // 보드가 직접 주는 설정 페이지(네트워크 로그인 창): 바깥으로 나가는 요청이 없다
   p = await ctx.newPage(); p.on('pageerror', e => errs.push(String(e))); const out = []; p.on('request', q => out.push(new URL(q.url()).pathname));
   await p.route('**/api', async q => { assert.strictEqual(q.request().headers()['x-desk'], '1'); const line = q.request().postData(); await q.fulfill({json: await p.evaluate(l => __api(l), line)}); });
-  await p.goto(base + 'board'); await settings(p, '11'); assert.deepStrictEqual([...new Set(out)].filter(u => u !== '/favicon.ico').sort(), ['/api', '/board']);
+  await p.goto(base + 'board'); await settings(p, '11');
+  await p.click('text=애니메이션 시험'); await see2(p, '59.9장'); await p.click('text=끝내기'); await p.waitForSelector('.net'); assert(!(await p.evaluate(() => __s.demo.on))); assert.deepStrictEqual([...new Set(out)].filter(u => u !== '/favicon.ico').sort(), ['/api', '/board']);
   },
   async () => {
   let p;

@@ -1,5 +1,6 @@
-/* 상태 표시기의 설정 화면. 보드가 주는 페이지(web/board.html)와 설치 페이지(site/index.html)가 같이 쓴다.
- *   setup(넣을 곳, ask)   ask(명령) -> Promise<답 객체>. 명령은 firmware/desk_status/portal.h의 api() */
+/* 상태 표시기의 설정 화면과 애니메이션 시험 화면. 보드가 주는 페이지(web/board.html)와 설치 페이지(site/index.html)가 같이 쓴다.
+ *   setup(넣을 곳, ask)   ask(명령) -> Promise<답 객체>. 명령은 firmware/desk_status/portal.h의 api()
+ *   demo(넣을 곳, ask)    -> Promise<끄기()>. 보드에서 시험을 켜고, 보드가 잰 값을 보여 준다 */
 const CITIES = [['서울', 37.57, 126.98], ['수원', 37.26, 127.03], ['부산', 35.18, 129.08], ['대전', 36.35, 127.38], ['제주', 33.5, 126.53],
   ['두바이', 25.2, 55.27], ['아부다비', 24.45, 54.38], ['리야드', 24.71, 46.68], ['도쿄', 35.68, 139.69], ['싱가포르', 1.35, 103.82],
   ['런던', 51.51, -0.13], ['뉴욕', 40.71, -74.01], ['샌프란시스코', 37.77, -122.42]];
@@ -20,12 +21,56 @@ const CSS = `
 .ds details{margin-top:22px;border-top:1px solid var(--line);padding-top:12px}.ds summary{font-weight:700;font-size:15px;cursor:pointer;padding:6px 0}
 .ds .save{display:block;width:100%;margin-top:22px;padding:15px;border-radius:16px;background:#2d6bff;color:#fff;font-weight:700;font-size:16px}.ds .save:disabled{opacity:.5}
 .ds .say{margin:12px 0 0;text-align:center;font-size:14px;color:var(--sub)}.ds .say.bad{color:var(--bad);font-weight:700}.ds .say.ok{color:var(--ok);font-weight:700}
+.ds .row{display:flex;align-items:baseline;gap:10px;padding:12px 14px;border-top:1px solid var(--line);font-size:15px}.ds .row:first-child{border-top:0}.ds .row span{flex:1}
+.ds .row small{color:var(--sub);font-size:12.5px}.ds .row b{min-width:58px;text-align:right;font-variant-numeric:tabular-nums}.ds .row.on{background:var(--soft)}.ds .row.on span{font-weight:700}
+.ds .copy{display:block;width:100%;margin-top:10px;padding:13px;border-radius:16px;background:var(--soft);font-weight:700}
 .ds [hidden]{display:none!important}`;
 const wait = ms => new Promise(r => setTimeout(r, ms));
-
-export async function setup(box, ask) {
+const style = box => {
   if (!document.getElementById('dscss')) { const s = document.createElement('style'); s.id = 'dscss'; s.textContent = CSS; document.head.append(s); }
   box.classList.add('ds');
+};
+
+export async function demo(box, ask) {
+  style(box);
+  box.innerHTML = `<h3>애니메이션 시험</h3><p>보드 화면에서 다섯 장면이 10초씩 나와요. 보드를 기울이면 공이 굴러요.</p>
+<div class="nets rows"></div>
+<button type="button" class="save next">다음 장면</button><button type="button" class="copy">결과 복사</button><p class="say" role="status"></p>
+<p>60장에 가까울수록 부드러워요. 가장 긴 간격이 17ms 안팎이면 한 번도 안 끊긴 거예요. 글자가 비스듬히 잘려 보이는 것은 숫자로 안 나오니 눈으로 봐 주세요.</p>`;
+  const q = s => box.querySelector(s), say = q('.say');
+  let last = null, live = true, fails = 0;
+  const show = r => {
+    last = r;
+    q('.rows').replaceChildren(...r.scenes.map(([n, fps, worst], i) => {
+      const d = document.createElement('div'), t = ['span', 'small', 'b'].map(x => document.createElement(x));
+      d.className = 'row' + (r.on && r.scene === i ? ' on' : '');
+      t[0].textContent = n; t[1].textContent = fps ? '가장 긴 간격 ' + worst + 'ms' : ''; t[2].textContent = fps ? fps + '장' : r.on && r.scene === i ? '재는 중' : '-';
+      d.append(...t); return d;
+    }));
+    q('.next').textContent = r.on ? '다음 장면' : '다시 시작';
+  };
+  const send = async line => { try { show(await ask(line)); } catch (e) { say.className = 'say bad'; say.textContent = '보드가 대답하지 않아요. 선을 확인해 주세요'; } };
+  q('.next').onclick = () => send(last && last.on ? 'demo next' : 'demo on');
+  q('.copy').onclick = async () => {
+    const t = last.scenes.map(([n, f, w]) => n + ': ' + (f ? '초당 ' + f + '장, 가장 긴 간격 ' + w + 'ms' : '안 잼')).join('\n');
+    try { await navigator.clipboard.writeText(t); say.className = 'say ok'; say.textContent = '복사했어요'; } catch (e) { say.className = 'say'; say.textContent = t; }
+  };
+  const first = await ask('demo on');
+  if (!first.ok) throw new Error('old');
+  show(first);
+  (async () => {
+    while (live && box.isConnected) {
+      await wait(1000);
+      if (!live || !box.isConnected) break;
+      try { const r = await ask('demo'); if (live) show(r); fails = 0; if (say.classList.contains('bad')) say.textContent = ''; }
+      catch (e) { if (++fails === 3) { say.className = 'say bad'; say.textContent = '보드가 대답하지 않아요. 선을 확인해 주세요'; } }
+    }
+  })();
+  return async () => { live = false; try { await ask('demo off'); } catch (e) { /* 5분 뒤에 저절로 꺼진다 */ } };
+}
+
+export async function setup(box, ask) {
+  style(box);
   box.innerHTML = `<div class="now"><i></i><span></span></div>
 <h3>Wi-Fi</h3><p>2.4GHz Wi-Fi만 나와요. 안 보이면 공유기의 2.4GHz를 켜 주세요.</p>
 <div class="nets"></div><button type="button" class="mini scan">다시 찾기</button>
