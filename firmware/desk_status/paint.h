@@ -48,10 +48,10 @@ inline float cover(float d2, float r) {
   float c = r + 0.5f - sqrtf(d2);
   return c > 1 ? 1 : c;
 }
-inline float sq(float x, float y) { return x * x + y * y; }
+inline float dist2(float x, float y) { return x * x + y * y; }
 
 inline void disc(const Band &b, float cx, float cy, float r, uint32_t color, float alpha = 1) {
-  shape(b, cx - r - 1, cy - r - 1, cx + r + 1, cy + r + 1, color, [=](float x, float y) { return alpha * cover(sq(x - cx, y - cy), r); });
+  shape(b, cx - r - 1, cy - r - 1, cx + r + 1, cy + r + 1, color, [=](float x, float y) { return alpha * cover(dist2(x - cx, y - cy), r); });
 }
 // 끝이 둥근 굵은 선
 inline void stick(const Band &b, float ax, float ay, float bx, float by, float r, uint32_t color, float alpha = 1) {
@@ -59,7 +59,7 @@ inline void stick(const Band &b, float ax, float ay, float bx, float by, float r
   shape(b, fminf(ax, bx) - r - 1, fminf(ay, by) - r - 1, fmaxf(ax, bx) + r + 1, fmaxf(ay, by) + r + 1, color, [=](float x, float y) {
     float k = ((x - ax) * dx + (y - ay) * dy) * inv;
     k = k < 0 ? 0 : k > 1 ? 1 : k;
-    return alpha * cover(sq(x - ax - dx * k, y - ay - dy * k), r);
+    return alpha * cover(dist2(x - ax - dx * k, y - ay - dy * k), r);
   });
 }
 // 모서리가 둥근 반투명 판

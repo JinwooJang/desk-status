@@ -43,10 +43,10 @@ inline void cloud(const Band &b, float cx, float cy, float k, uint32_t top, uint
     float h = (y - head) / (foot - head), v = y;
     Band line{b.row(y), b.w, b.h, y, y + 1};
     shape(line, fl - fr - 1, v, fe + fr + 1, v, lerp(top, bottom, h < 0 ? 0 : h > 1 ? 1 : h), [=](float x, float) {
-      float a = cover(sq(x - x1, v - y1), r1), c;
-      if (a < 1 && (c = cover(sq(x - x0, v - y0), r0)) > a) a = c;
-      if (a < 1 && (c = cover(sq(x - x2, v - y2), r2)) > a) a = c;
-      if (a < 1 && (c = cover(sq(x < fl ? x - fl : x > fe ? x - fe : 0, v - fy), fr)) > a) a = c;
+      float a = cover(dist2(x - x1, v - y1), r1), c;
+      if (a < 1 && (c = cover(dist2(x - x0, v - y0), r0)) > a) a = c;
+      if (a < 1 && (c = cover(dist2(x - x2, v - y2), r2)) > a) a = c;
+      if (a < 1 && (c = cover(dist2(x < fl ? x - fl : x > fe ? x - fe : 0, v - fy), fr)) > a) a = c;
       return a * alpha;
     });
   }
@@ -55,7 +55,7 @@ inline void cloud(const Band &b, float cx, float cy, float k, uint32_t top, uint
 inline void sun(const Band &b, float cx, float cy, float r, float t) {
   float g = r * (2.3f + 0.15f * wave(t, 30)), inv = 1 / (g - r);
   shape(b, cx - g, cy - g, cx + g, cy + g, 0xFFD98A, [=](float x, float y) {
-    float d2 = sq(x - cx, y - cy);
+    float d2 = dist2(x - cx, y - cy);
     if (d2 >= g * g || d2 < (r - 1) * (r - 1)) return 0.0f;
     float k = (g - sqrtf(d2)) * inv;
     return 0.34f * k * k;
@@ -68,7 +68,7 @@ inline void sun(const Band &b, float cx, float cy, float r, float t) {
 }
 inline void moon(const Band &b, float cx, float cy, float r) {
   float sx = cx + r * 0.55f, sy = cy - r * 0.35f, sr = r * 0.86f;
-  shape(b, cx - r - 1, cy - r - 1, cx + r + 1, cy + r + 1, 0xFFE9B0, [=](float x, float y) { return cover(sq(x - cx, y - cy), r) * (1 - cover(sq(x - sx, y - sy), sr)); });
+  shape(b, cx - r - 1, cy - r - 1, cx + r + 1, cy + r + 1, 0xFFE9B0, [=](float x, float y) { return cover(dist2(x - cx, y - cy), r) * (1 - cover(dist2(x - sx, y - sy), sr)); });
 }
 inline void stars(const Band &b, float t, int n) {
   for (int i = 0; i < n; i++) {
