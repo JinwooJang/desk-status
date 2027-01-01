@@ -70,13 +70,13 @@ class Globe {
         if ((!lift && down) || d_.unit() > up) continue;
         f.rest = false;
         if (pile_[(int)f.x]) pile_[(int)f.x]--;
-        f.vy = lift ? -(30 + d_.unit() * 150) * stir : 0;
+        f.vy = lift ? -(40 + d_.unit() * 330) * stir : 0;
         f.vx = (d_.unit() - 0.5f) * 80 * stir;
       }
-      float fall = 15 + f.size * 11 + (i & 7), u = sx_ * fall + 5 * wave(t_ * 1.3f + i), v = sy_ * fall;
+      float fall = 15 + f.size * 11 + (i & 7), u = sx_ * fall + 5 * wave(t_ * 1.3f + i), v = sy_ * fall * (1 - 0.7f * stir);  // 물살이 세면 떠다닌다
       if (flow) {
-        u += stir * (85 * wave(f.y * 0.047f + t_ * 1.7f) + 50 * wave(f.y * 0.1f - t_ * 2.3f + f.x * 0.02f));
-        v += stir * (70 * wave(f.x * 0.04f + t_ * 1.3f) + 45 * wave(f.x * 0.085f + t_ * 2.9f + 1));
+        u += stir * (110 * wave(f.y * 0.047f + t_ * 1.7f) + 70 * wave(f.y * 0.1f - t_ * 3.1f + f.x * 0.02f) + 420 * (d_.unit() - 0.5f));
+        v += stir * (95 * wave(f.x * 0.04f + t_ * 2.1f) + 70 * wave(f.x * 0.085f - t_ * 3.7f + 1) + 420 * (d_.unit() - 0.5f));
       }
       u -= spin_ * (f.y - H / 2) * 0.9f;
       v += spin_ * (f.x - W / 2) * 0.5f;
@@ -92,7 +92,7 @@ class Globe {
       f.y = floor;
       if (!down || lift) { f.vy = -fabsf(f.vy) * 0.2f; continue; }
       int x = f.x;  // 더 낮은 옆 칸으로 굴러 내려간다
-      for (int n = 0; n < 12; n++) {
+      for (int n = 0; n < 60; n++) {
         int l = x > 1 ? x - 1 : x, r = x < W - 2 ? x + 1 : x, to = pile_[l] < pile_[r] ? l : r;
         if (pile_[to] >= pile_[x]) break;
         x = to;
