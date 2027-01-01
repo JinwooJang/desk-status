@@ -1,0 +1,9 @@
+{
+  "port": 8787,
+  "token": "",
+  "stockdash": {"url": "https://<StockDash 주소>", "token": "<StockDash의 MCP_TOKEN>"},
+  "stocks": [
+    {"market": "KRX", "ticker": "005930"},
+    {"market": "NASDAQ", "ticker": "AAPL", "name": "애플"}
+  ]
+}

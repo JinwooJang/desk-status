@@ -35,6 +35,11 @@ jobs:
         run: arduino-cli compile --fqbn "$FQBN" --warnings default --output-dir build/fw firmware/desk_status
       - name: 설치 페이지 만들기
         run: python tools/make_site.py build/fw "$(find ~/.arduino15/packages/esp32/hardware/esp32 -name boot_app0.bin)" build/site
+      - name: 설치 페이지 시험
+        run: |
+          npm install --no-save --silent playwright@1.56.1
+          npx playwright install --with-deps --only-shell chromium > /dev/null
+          mkdir -p build/shots && node tests/page.cjs build/site build/shots
       - uses: actions/upload-artifact@v4
         with: {name: site, path: build/site, include-hidden-files: true}
       - name: gh-pages에 올리기

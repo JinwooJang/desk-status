@@ -1,0 +1,91 @@
+# 책상용 상태 표시기
+
+TENSTAR TS-ESP32-S3 보드(ESP32-S3FH4R2, 1.14" ST7789, BMP280, QMI8658C)를 돌려 세우면 화면이 바뀌는 상태 표시기입니다.
+
+| 세우는 방향 | 화면 |
+|---|---|
+| 가로 | 주가 |
+| 가로로 뒤집기 | 작업 진행률 |
+| 세로 (위아래 모두) | 날씨와 이 자리의 기압 |
+
+## 펌웨어 넣기
+
+안드로이드 폰이나 컴퓨터의 Chrome에서 **[jinwoojang.github.io/desk-status](https://jinwoojang.github.io/desk-status/)** 를 엽니다.
+
+1. 보드를 데이터가 되는 USB-C 선으로 연결합니다.
+2. 처음 넣는 보드는 **BOOT를 누른 채 RST**를 한 번 눌렀다 떼고 BOOT도 뗍니다. 공장 펌웨어가 도는 동안에는 웹페이지가 칩에 닿지 못해서입니다. 한 번 넣은 뒤에는 필요 없습니다.
+3. **보드 연결** → **USB JTAG/serial** → **펌웨어 넣기**.
+
+컴퓨터에서 명령으로 넣으려면 같은 페이지의 "파일로 받기"로 받은 파일을 `esptool --chip esp32s3 write-flash 0x0 desk-status-x.x.x.bin` 으로 씁니다. 이 방법은 저장된 설정도 지웁니다.
+
+## 처음 켜면
+
+1. **보드 점검**: 센서 응답과 화면 색(빨강·초록·파랑 순서)을 보여 줍니다.
+2. **방향 맞추기**: 안내대로 가로, 세로로 세우고 BOOT를 누릅니다. 센서가 어느 방향으로 붙어 있어도 맞습니다.
+3. **Wi-Fi 설정**: 보드 화면의 QR을 폰 카메라로 찍어 보드의 Wi-Fi에 붙으면 설정 화면이 뜹니다. 2.4GHz Wi-Fi, 날씨 지역, 중계 서버 주소를 넣습니다.
+
+BOOT 버튼: 짧게 = 다음 쪽, 2초 = 방향 맞추기, 5초 = Wi-Fi 설정. 방향 맞추기에서 1.5초 넘게 누르면 건너뜁니다.
+
+Wi-Fi 비밀번호와 토큰은 보드에만 저장되고 펌웨어 파일과 이 저장소에는 없습니다.
+
+## 데이터
+
+- **날씨**: [Open-Meteo](https://open-meteo.com/)에서 15분마다 직접 받습니다. 키가 필요 없습니다.
+- **기압**: 보드의 BMP280. 온도도 재지만 칩 열로 방 온도보다 높게 나와 보여 주지 않습니다.
+- **주가와 작업 진행률**: `relay/relay.py`에서 30초마다 받습니다.
+
+### 중계 서버
+
+집에서 계속 켜 두는 컴퓨터나 NAS에서 돌립니다. 파이썬 3.9 이상이면 되고 추가 설치는 없습니다.
+
+```sh
+cd relay
+cp config.example.json config.json   # token, StockDash 주소와 토큰, 종목을 채운다
+python3 relay.py
+```
+
+보드의 Wi-Fi 설정에 `http://<컴퓨터 주소>:8787/status.json` 과 `config.json`의 `token`을 넣습니다.
+
+- StockDash에서는 시세 조회 도구(`get_price`) 하나만 부릅니다. StockDash 토큰으로는 주문도 할 수 있으므로 그 토큰은 중계 서버에만 두고 보드에는 넣지 않습니다.
+- 집 안 네트워크용입니다. 공유기 밖으로 열지 마세요.
+
+진행률은 어디서든 보낼 수 있습니다.
+
+```sh
+python3 relay.py send "케이스 출력" 40        # 0~100
+python3 relay.py send "케이스 출력" done      # run, wait, done, fail, clear
+curl -H "Authorization: Bearer <token>" -d '{"title":"빌드","pct":40}' http://<컴퓨터 주소>:8787/task
+```
+
+`wait`(확인 필요)이나 `fail`이 있으면 보드의 LED가 켜집니다. Claude Code 세션을 표시하려면 `~/.claude/settings.json`에 연결합니다.
+
+```json
+{"hooks": {
+  "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "python3 <경로>/relay/claude_hook.py"}]}],
+  "Notification": [{"hooks": [{"type": "command", "command": "python3 <경로>/relay/claude_hook.py"}]}],
+  "Stop": [{"hooks": [{"type": "command", "command": "python3 <경로>/relay/claude_hook.py"}]}],
+  "SessionEnd": [{"hooks": [{"type": "command", "command": "python3 <경로>/relay/claude_hook.py"}]}]
+}}
+```
+
+Claude Code가 중계 서버와 다른 컴퓨터에서 돌면 그쪽 `config.json`에 `"relay": "http://<중계 서버>:8787"` 과 같은 `token`을 넣습니다.
+
+## 빌드
+
+`main`에 올리면 GitHub Actions가 시험하고 빌드해 설치 페이지(`gh-pages`)까지 올립니다. 직접 하려면 `python tools/make_fonts.py`로 글꼴을 만든 뒤 `.github/workflows/build.yml`의 `arduino-cli compile`을 실행합니다. Arduino IDE에서는 보드를 Adafruit Feather ESP32-S3 TFT, Partition Scheme을 Huge APP, USB Mode를 Hardware CDC and JTAG로 고릅니다.
+
+`tests/run.sh`는 화면을 PC에서 그려 `build/preview`에 저장하고 방향 판단, 기압 계산, JSON 해석을 시험합니다.
+
+## 실물에서 확인할 것
+
+핀과 센서 주소는 같은 보드에서 돌려 본 공개 코드와 맞췄지만([1](https://github.com/gabfec/tenstar_s3_sensor), [2](https://github.com/mrred2k/Esp32-s3-Tft), [3](https://github.com/dangtrandang/especc)) 이 펌웨어는 아직 실물에서 켜 보지 않았습니다.
+
+- [ ] 폰에서 설치: BOOT+RST 뒤 목록에 USB JTAG/serial이 나오는지, 끝까지 들어가는지
+- [ ] 보드 점검: 색이 빨강·초록·파랑 순서인지, 가장자리가 잘리거나 밀리지 않는지, 센서 두 개가 초록인지
+- [ ] 방향 맞추기 뒤 네 방향 모두 글자가 바로 서는지
+- [ ] QR로 Wi-Fi에 붙고 설정 화면이 저절로 뜨는지, 저장 뒤 날씨와 시각이 나오는지
+- [ ] LED 색과 화면 밝기
+
+## 오픈소스
+
+[LovyanGFX](https://github.com/lovyan03/LovyanGFX) (FreeBSD), [ArduinoJson](https://github.com/bblanchon/ArduinoJson) (MIT), [arduino-esp32](https://github.com/espressif/arduino-esp32) (LGPL-2.1), [Pretendard](https://github.com/orioncactus/pretendard) (OFL-1.1), [esptool-js](https://github.com/espressif/esptool-js) (Apache-2.0). 날씨 데이터는 Open-Meteo (CC BY 4.0).
