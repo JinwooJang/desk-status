@@ -19,21 +19,42 @@ static void save(LGFX_Sprite &g, const char *name) {
 #define CHECK(x) do { if (!(x)) { printf("FAIL %d: %s\n", __LINE__, #x); return 1; } } while (0)
 
 static int logic() {
-  Orient o;
-  CHECK(o.update(0, 1, 0, 0) == -1);
-  CHECK(!o.calibrate(0, 0.1f, 1, 0));          // 누워 있음
-  CHECK(!o.calibrate(1, 0, 0.95f, 0.2f));      // 두 방향이 같음
-  CHECK(o.calibrate(0.05f, -0.97f, 0.98f, 0.02f));
-  auto settle = [&](float x, float y, float z, uint32_t t) { o.update(x, y, z, t); return o.update(x, y, z, t + 400); };
-  CHECK(settle(0, -1, 0, 1000) == 1);
-  CHECK(settle(0, 1, 0, 2000) == 3);
-  CHECK(settle(0.9f, 0, -0.4f, 3000) == 0);    // 뒤로 기댄 세로
-  CHECK(settle(-1, 0, 0, 4000) == 2);
-  CHECK(settle(0, 0, 1, 5000) == 2);           // 눕히면 그대로
-  CHECK(settle(0.7f, 0.7f, 0, 6000) == 2);     // 대각선이면 그대로
-  CHECK(settle(0, 2, 0, 7000) == 2);           // 흔드는 중
-  o.update(0, 1, 0, 8000); CHECK(o.update(0, 1, 0, 8200) == 2);  // 잠깐 스친 것
-  CHECK(o.update(0, 1, 0, 8400) == 3);
+  // 센서가 어떻게 붙어 있든(축 순서, 부호) 케이스의 세 자세와 세로 자세를 맞게 알아본다.
+  // 케이스 값(위쪽 u, 앞쪽 n): 세움 0.97/0.26, 눕힘 0.26/0.97, 뒤집음 -0.94/0.34
+  for (int k = 0; k < 8; k++) {
+    float c = cosf(k * 0.7854f), q = sinf(k * 0.7854f), f = k & 1 ? -1 : 1;  // 평면에서 45도씩 돌리고, 칩이 앞면이나 뒷면에 있음
+    struct V { float x, y, z; };
+    auto chip = [&](float r, float u, float n) { return V{(r * c - u * q) * f, r * q + u * c, n * f}; };
+    uint32_t t = 0;
+    Orient o;
+    auto hold = [&](V v) { t += 1000; o.update(v.x, v.y, v.z, t); return o.update(v.x, v.y, v.z, t + 400); };
+    CHECK(hold(chip(0, 1, 0)) == POSE_UNKNOWN);
+    V s = chip(0, 0.97f, 0.26f), l = chip(0.02f, 0.26f, 0.97f);
+    CHECK(!o.calibrate(l.x, l.y, l.x, l.y, l.z));  // 세우지 않음
+    CHECK(!o.calibrate(s.x, s.y, s.x, s.y, s.z));  // 눕히지 않음
+    CHECK(o.calibrate(s.x, s.y, l.x, l.y, l.z));
+    CHECK(hold(s) == POSE_STAND && o.rotation(POSE_STAND) == 1);
+    CHECK(hold(l) == POSE_LIE && o.rotation(POSE_LIE) == 1);
+    CHECK(hold(chip(0, -0.94f, 0.34f)) == POSE_FLIP && o.rotation(POSE_FLIP) == 3);
+    CHECK(hold(chip(0, 0, 1)) == POSE_LIE);                 // 케이스 없이 평평하게
+    CHECK(hold(chip(0, 1, 0)) == POSE_STAND);
+    CHECK(hold(chip(0, 0, -1)) == POSE_STAND);              // 엎어 놓으면 그대로
+    CHECK(hold(chip(0.7f, 0.7f, 0)) == POSE_STAND);         // 대각선이면 그대로
+    CHECK(hold(chip(0, -2, 0)) == POSE_STAND);              // 흔드는 중
+    CHECK(hold(chip(-1, 0, 0)) == POSE_PORTRAIT_A && hold(chip(1, 0, 0)) == POSE_PORTRAIT_B);
+    CHECK(hold(s) == POSE_STAND);
+    // 경계(세움과 눕힘의 가운데)에서 조금 흔들려도 바뀌지 않는다
+    CHECK(hold(chip(0, 0.69f, 0.72f)) == POSE_STAND); CHECK(hold(chip(0, 0.72f, 0.69f)) == POSE_STAND);
+    V d = chip(0, -1, 0);
+    o.update(d.x, d.y, d.z, 90000); CHECK(o.update(d.x, d.y, d.z, 90200) == POSE_STAND);  // 잠깐 스친 것
+    CHECK(o.update(d.x, d.y, d.z, 90400) == POSE_FLIP);
+    // 글자가 바로 보이는 쪽이 케이스와 반대면 눕힌 화면도 같이 돌아간다
+    V s2 = chip(0, -0.94f, 0.34f);
+    CHECK(o.calibrate(s2.x, s2.y, l.x, l.y, l.z) && hold(l) == POSE_LIE && o.rotation(POSE_LIE) == 3);
+  }
+  Still st; st.reset(0);
+  CHECK(st.update(0, 1, 0, true, 10) == 0 && st.update(0, 1, 0.05f, true, 2600) == 2590);
+  CHECK(st.update(0, 0.5f, 0.5f, true, 2700) == 0 && st.update(0, 0.5f, 0.5f, false, 2800) == 0);
 
   Model m;
   CHECK(!parseFeed("{", m)); CHECK(!parseFeed("{\"v\":2}", m)); CHECK(!parseFeed("[]", m)); CHECK(m.feedAge == NEVER);
@@ -68,7 +89,7 @@ int main(int argc, char **argv) {
   auto port = [&] { g.deleteSprite(); g.createSprite(135, 240); };
   land();
   ui::check(g, true, 0x6B, true, 0x77, 2048, "v0.1.0"); save(g, "01-check");
-  ui::calibrate(g, 0, true, false); save(g, "02-cal-land");
+  ui::calibrate(g, 0, true, 60); save(g, "02-cal-stand"); ui::calibrate(g, 1, false, 0); save(g, "03-cal-lie");
   ui::setup(g, "Desk-3F2A", "48213907"); save(g, "04-setup");
   ui::stocks(g, m, 0); save(g, "05-nofeed");
   m.feedSet = true; m.feedError = -1; ui::stocks(g, m, 0); save(g, "05b-noserver"); m.feedError = 0;
@@ -83,11 +104,14 @@ int main(int argc, char **argv) {
   m.stockAge = 2400; m.wifi = false; ui::stocks(g, m, 1); save(g, "08-stale"); m.wifi = true;
   ui::hold(g, 1); save(g, "09-hold");
   port();
-  ui::calibrate(g, 1, false, true); save(g, "03-cal-port");
   ui::weather(g, m); save(g, "10-weather-wait");
   long off; parseWeather(R"({"utc_offset_seconds":0,"current":{"temperature_2m":24.3,"relative_humidity_2m":58,"is_day":1,"weather_code":2},"daily":{"temperature_2m_max":[27.1],"temperature_2m_min":[18.4],"precipitation_probability_max":[5]}})", m, off);
   m.hpa = 1014.2f; m.hpaDelta3h = -2.3f;
   ui::weather(g, m); save(g, "11-weather");
   m.code = 61; m.temp = -12; m.hpaDelta3h = NAN; ui::weather(g, m); save(g, "12-rain");
+  land();
+  ui::weather(g, m); save(g, "13-weather-land");
+  m.code = 2; m.hpaDelta3h = -2.3f; m.temp = 24; ui::weather(g, m); save(g, "14-weather-land");
+  m.hasWeather = false; m.hpa = NAN; m.wifi = false; m.wifiFailed = true; ui::weather(g, m); save(g, "15-weather-fail");
   puts("ok");
 }

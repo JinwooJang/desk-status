@@ -189,46 +189,54 @@ inline void weatherIcon(Canvas &g, int c, bool day, int x, int y) {
   }
 }
 
-inline void weather(Canvas &g, const Model &m) {  // 세로 135x240
-  clear(g);
-  header(g, m, "날씨", m.weatherAge, 5400);
+inline void pressureCard(Canvas &g, const Model &m, int left, int top, int w, int h) {
   char b[40];
-  if (m.hasWeather) {
-    weatherIcon(g, m.code, m.day, 29, 54);
-    snprintf(b, sizeof b, "%.0f°", m.temp);
-    text(g, &F_BIG, TEXT, b, 129, 54, lgfx::middle_right);
-    text(g, &F_BODY, TEXT, weatherName(m.code), 67, 96, lgfx::middle_center);
-    snprintf(b, sizeof b, "최고 %.0f°  최저 %.0f°", m.tmax, m.tmin);
-    text(g, &F_LABEL, SUB, b, 67, 118, lgfx::middle_center);
-    snprintf(b, sizeof b, "습도 %d%%  비 %d%%", m.humidity, m.rainPct);
-    text(g, &F_LABEL, SUB, b, 67, 137, lgfx::middle_center);
-  } else message(g, m.wifi ? "불러오는 중" : m.wifiFailed ? "Wi-Fi 연결 실패" : "연결 대기 중", m.wifiFailed ? "BOOT 5초 = 설정" : "", "", 84);
-  g.fillRoundRect(6, 156, 123, 78, 10, rgb(g, CARD));
-  text(g, &F_LABEL, SUB, "이 자리의 기압", 67, 171, lgfx::middle_center, CARD);
-  if (isnan(m.hpa)) return text(g, &F_BODY, WARN, "센서 없음", 67, 200, lgfx::middle_center, CARD);
+  int x = left + w / 2;
+  g.fillRoundRect(left, top, w, h, 10, rgb(g, CARD));
+  text(g, &F_LABEL, SUB, "이 자리의 기압", x, top + 15, lgfx::middle_center, CARD);
+  if (isnan(m.hpa)) return text(g, &F_BODY, WARN, "센서 없음", x, top + 44, lgfx::middle_center, CARD);
   snprintf(b, sizeof b, "%.0f", m.hpa);
-  int w = width(g, &F_NUM, b), u = width(g, &F_LABEL, "hPa");
-  int x = 67 - (w + 4 + u) / 2;
-  text(g, &F_NUM, TEXT, b, x, 194, lgfx::middle_left, CARD);
-  text(g, &F_LABEL, SUB, "hPa", x + w + 4, 199, lgfx::middle_left, CARD);
-  if (isnan(m.hpaDelta3h)) return text(g, &F_LABEL, SUB, "변화 재는 중", 67, 219, lgfx::middle_center, CARD);
-  float d = m.hpaDelta3h;
-  snprintf(b, sizeof b, "3시간 %+.1f", d);
-  text(g, &F_LABEL, d <= -2 ? WARN : SUB, b, 67, 219, lgfx::middle_center, CARD);
+  int n = width(g, &F_NUM, b), at = x - (n + 4 + width(g, &F_LABEL, "hPa")) / 2;
+  text(g, &F_NUM, TEXT, b, at, top + h / 2, lgfx::middle_left, CARD);
+  text(g, &F_LABEL, SUB, "hPa", at + n + 4, top + h / 2 + 5, lgfx::middle_left, CARD);
+  if (isnan(m.hpaDelta3h)) return text(g, &F_LABEL, SUB, "변화 재는 중", x, top + h - 15, lgfx::middle_center, CARD);
+  snprintf(b, sizeof b, "3시간 %+.1f", m.hpaDelta3h);
+  text(g, &F_LABEL, m.hpaDelta3h <= -2 ? WARN : SUB, b, x, top + h - 15, lgfx::middle_center, CARD);
 }
 
-// 방향 맞추기: step 0은 가로, 1은 세로
-inline void calibrate(Canvas &g, int step, bool upright, bool retry) {
+inline void weather(Canvas &g, const Model &m) {  // 가로는 좌우로, 세로는 위아래로 나눈다
+  bool wide = g.width() > g.height();
   clear(g);
-  int x = g.width() / 2;
-  g.fillTriangle(x, 10, x - 12, 26, x + 12, 26, rgb(g, OK));
-  text(g, &F_LABEL, SUB, step ? "방향 맞추기 2/2" : "방향 맞추기 1/2", x, 40, lgfx::middle_center);
-  int y = step ? 90 : 62;
-  text(g, &F_BODY, TEXT, step ? "이제 세로로" : "이 글자가 똑바로 보이게", x, y, lgfx::middle_center);
-  text(g, &F_BODY, TEXT, "세워 주세요", x, y + 22, lgfx::middle_center);
-  const char *a = upright ? "BOOT를 눌러 주세요" : "아직 누워 있어요";
-  if (retry) text(g, &F_LABEL, WARN, step ? "방향이 안 바뀌었어요" : "처음부터 다시 해요", x, y + 44, lgfx::middle_center);
-  text(g, &F_LABEL, upright ? OK : WARN, a, x, g.height() - 12, lgfx::middle_center);
+  header(g, m, "날씨", m.weatherAge, 5400);
+  int cx = wide ? 64 : 67, top = wide ? 46 : 54;
+  char b[40];
+  if (m.hasWeather) {
+    weatherIcon(g, m.code, m.day, wide ? 28 : 29, top);
+    snprintf(b, sizeof b, "%.0f°", m.temp);
+    text(g, &F_BIG, TEXT, b, 129, top, lgfx::middle_right);
+    text(g, &F_BODY, TEXT, weatherName(m.code), cx, wide ? 82 : 96, lgfx::middle_center);
+    snprintf(b, sizeof b, "최고 %.0f°  최저 %.0f°", m.tmax, m.tmin);
+    text(g, &F_LABEL, SUB, b, cx, wide ? 104 : 118, lgfx::middle_center);
+    snprintf(b, sizeof b, "습도 %d%%  비 %d%%", m.humidity, m.rainPct);
+    text(g, &F_LABEL, SUB, b, cx, wide ? 122 : 137, lgfx::middle_center);
+  } else {
+    text(g, &F_BODY, TEXT, m.wifi ? "불러오는 중" : m.wifiFailed ? "연결 실패" : "연결 대기 중", cx, 72, lgfx::middle_center);
+    if (m.wifiFailed) text(g, &F_LABEL, SUB, "BOOT 5초 = 설정", cx, 94, lgfx::middle_center);
+  }
+  if (wide) pressureCard(g, m, 136, 26, 98, 103);
+  else pressureCard(g, m, 6, 156, 123, 78);
+}
+
+// 방향 맞추기: step 0은 세우기, 1은 눕히기. pct만큼 가만히 있었다
+inline void calibrate(Canvas &g, int step, bool ok, int pct) {
+  clear(g);
+  text(g, &F_LABEL, SUB, step ? "방향 맞추기 2/2" : "방향 맞추기 1/2", 120, 16, lgfx::middle_center);
+  text(g, &F_BODY, TEXT, step ? "화면이 하늘을 보게" : "이 글자가 똑바로 보이게", 120, 46, lgfx::middle_center);
+  text(g, &F_BODY, TEXT, step ? "눕혀 주세요" : "가로로 세워 주세요", 120, 69, lgfx::middle_center);
+  text(g, &F_LABEL, ok ? OK : WARN, ok ? "그대로 잠깐 기다려요" : step ? "아직 서 있어요" : "아직 누워 있어요", 120, 98, lgfx::middle_center);
+  g.fillRoundRect(40, 116, 160, 6, 3, rgb(g, LINE));
+  int w = 160 * (pct > 100 ? 100 : pct) / 100;
+  if (ok && w >= 6) g.fillRoundRect(40, 116, w, 6, 3, rgb(g, OK));
 }
 
 // Wi-Fi 설정: 폰 카메라로 QR을 찍으면 보드의 Wi-Fi에 붙는다

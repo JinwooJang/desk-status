@@ -43,7 +43,7 @@ struct Config {
   static void saveOrient(const Orient &o) {
     Preferences p;
     p.begin("desk", false);
-    float v[4] = {o.gx[1], o.gy[1], o.gx[0], o.gy[0]};
+    float v[4] = {o.ux, o.uy, o.nz, o.lieFlipped ? 1.0f : 0.0f};
     p.putBytes("orient", v, sizeof v);
     p.end();
   }
@@ -53,6 +53,11 @@ struct Config {
     if (!p.begin("desk", true)) return false;
     bool ok = p.getBytes("orient", v, sizeof v) == sizeof v;
     p.end();
-    return ok && o.calibrate(v[0], v[1], v[2], v[3]);
+    if (!ok) return false;
+    o.ux = v[0];
+    o.uy = v[1];
+    o.nz = v[2];
+    o.lieFlipped = v[3] > 0.5f;
+    return o.valid = true;
   }
 };

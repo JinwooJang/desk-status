@@ -98,7 +98,7 @@ function draw() {
     + (/iPhone|iPad|iPod/i.test(navigator.userAgent) ? 'iPhone·iPad의 브라우저는 USB로 보내는 기능이 없어요.<br>안드로이드 폰이나 컴퓨터에서 열어 주세요.' : '안드로이드 폰은 <b>Chrome</b>, 컴퓨터는 <b>Chrome</b>이나 <b>Edge</b>로 열어 주세요.') + '</p>';
   else if (v.phase === 'start') c.innerHTML = ART + '<h2>보드를 USB로 연결하세요</h2><p class="cap">' + (v.msg ? esc(v.msg) : '연결한 뒤 아래 버튼을 눌러요') + '</p>' + btn('보드 연결', 'connect()', true) + why;
   else if (v.phase === 'factory') c.innerHTML = '<h2>버튼을 한 번 눌러 주세요</h2><p class="cap">공장 펌웨어가 켜져 있는 새 보드예요.<br>처음 한 번만 이렇게 하면 돼요.</p>' + BOOT
-    + '<p class="cap">화면이 꺼지면 준비된 거예요.</p>' + btn('보드 연결', 'connect()', true);
+    + '<p class="cap">화면이 꺼지거나 멈추면 준비된 거예요.</p>' + btn('보드 연결', 'connect()', true);
   else if (v.phase === 'busy') c.innerHTML = '<h2><span class="spin"></span>' + esc(v.msg) + '</h2><p class="cap">선을 뽑지 마세요</p>';
   else if (v.phase === 'ready') {
     if (board.pick && !navigator.serial) c.innerHTML = '<div class="big no">' + ICON.x + '</div><h2>이 폰이 보드를 내주지 않아요</h2><p class="cap">컴퓨터의 <b>Chrome</b>이나 <b>Edge</b>에서 이 페이지를 열어 주세요.</p>' + btn('다시 연결', 'connect()') + why;
@@ -106,7 +106,7 @@ function draw() {
   } else if (v.phase === 'get' || v.phase === 'send') c.innerHTML = '<h2>' + (v.phase === 'get' ? '펌웨어 받는 중' : '보드에 넣는 중') + ' <span id="pct">' + v.pct + '</span>%</h2>'
     + '<div class="bar"><i id="bar" style="width:' + v.pct + '%"></i></div><p class="cap">' + (v.phase === 'get' ? '&nbsp;' : '선을 뽑지 마세요') + '</p>';
   else if (v.phase === 'done') c.innerHTML = '<div class="big ok">' + ICON.check + '</div><h2>' + esc(L.version) + ' 버전을 넣었어요</h2><p class="cap">보드 화면이 안 켜지면 <b>RST</b>를 한 번 눌러 주세요</p>'
-    + '<ol class="todo"><li>화면에 <b>보드 점검</b>이 나오는지 보기</li><li>화면의 안내대로 보드를 <b>가로, 세로</b>로 세우고 BOOT 누르기</li><li>보드 화면의 QR을 <b>폰 카메라</b>로 찍어 Wi-Fi 넣기</li></ol>' + btn('다른 보드 연결', 'connect()');
+    + '<ol class="todo"><li>화면에 <b>보드 점검</b>이 나오는지 보기</li><li>화면의 안내대로 보드를 <b>세웠다가 눕혀서</b> 방향 맞추기</li><li>보드 화면의 QR을 <b>폰 카메라</b>로 찍어 Wi-Fi 넣기</li></ol>' + btn('다른 보드 연결', 'connect()');
   else if (v.phase === 'fail') c.innerHTML = '<div class="big no">' + ICON.x + '</div><h2>넣지 못했어요</h2><p class="cap">' + esc(v.msg) + '</p>' + (v.boot ? BOOT : '') + btn('다시 해 보기', 'connect()', true) + why;
 }
 const pct = p => { V.pct = p; const b = $('bar'); if (b) { b.style.width = p + '%'; $('pct').textContent = p; } };

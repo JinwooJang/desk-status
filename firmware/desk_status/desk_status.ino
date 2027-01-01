@@ -1,5 +1,5 @@
 // 책상용 상태 표시기: 보드를 돌려 세우면 화면이 바뀐다.
-//   가로 = 주가, 가로로 뒤집기 = 작업 진행률, 세로(위아래 모두) = 날씨와 기압
+//   세움 = 주가, 화면을 위로 눕힘 = 날씨와 기압, 세워서 뒤집음 = 작업 진행률 (케이스 없이 세로로 들면 날씨의 세로 화면)
 // BOOT 짧게: 다음 쪽 · 2초: 방향 맞추기 · 5초: Wi-Fi 설정
 #include <LovyanGFX.hpp>
 #include "model.h"
@@ -33,35 +33,41 @@ static void waitRelease() {
   delay(40);
 }
 
-// 길게 누르면 건너뛴다
+// 안내대로 놓고 가만히 있으면 저절로 넘어간다. BOOT를 짧게 누르면 바로 넘어가고, 길게 누르면 건너뛴다
 static void calibrate() {
-  float lx = 0, ly = 0;
-  bool retry = false;
+  float sx = 0, sy = 0;
+  setRotation(1);
   for (int step = 0; step < 2;) {
-    setRotation(step ? 0 : 1);
     float x = 0, y = 0, z = 0;
+    Still still;
+    still.reset(millis());
     for (;;) {
       float a, b, c;
       if (imu.read(a, b, c)) { x += (a - x) * 0.3f; y += (b - y) * 0.3f; z += (c - z) * 0.3f; }
-      bool up = Orient::upright(x, y);
-      ui::calibrate(canvas, step, up, retry);
+      bool ok = step ? Orient::lying(z) : Orient::standing(x, y);
+      uint32_t t = still.update(x, y, z, ok, millis());
+      ui::calibrate(canvas, step, ok, t * 100 / Still::NEED);
       show();
+      if (t >= Still::NEED) break;
       if (board::pressed()) {
-        uint32_t t = millis();
+        uint32_t from = millis();
         waitRelease();
-        if (millis() - t > 1500) return;
-        if (up) break;
+        if (millis() - from > 1500) return;
+        if (ok) break;
       }
       delay(40);
     }
     Serial.printf("calibrate %d: %.2f %.2f %.2f\n", step, x, y, z);
-    if (!step) { lx = x; ly = y; step = 1; retry = false; }
-    else if (orient.calibrate(lx, ly, x, y)) { Config::saveOrient(orient); step = 2; }
-    else retry = true;
+    if (!step) { sx = x; sy = y; step = 1; }
+    else { step = orient.calibrate(sx, sy, x, y, z) ? 2 : 0; if (step == 2) Config::saveOrient(orient); }
   }
+  ui::clear(canvas);
+  ui::message(canvas, "방향을 맞췄어요");
+  show();
+  delay(1000);
 }
 
-[[noreturn]] static void setupWifi() {
+static void setupWifi() {
   setRotation(1);
   ui::clear(canvas);
   ui::message(canvas, "Wi-Fi를 찾는 중");
@@ -92,7 +98,7 @@ void setup() {
 }
 
 enum Screen { STOCKS, TASKS, WEATHER };
-static const Screen BY_ROTATION[4] = {WEATHER, STOCKS, WEATHER, TASKS};
+static const Screen BY_POSE[POSE_COUNT] = {STOCKS, WEATHER, TASKS, WEATHER, WEATHER};
 
 static void led(const Model &m) {
   static uint32_t last = 0xFFFFFFFF;
@@ -110,22 +116,24 @@ static void led(const Model &m) {
 void loop() {
   static int rotation = 1, page = 0, holding = 0;
   static Screen screen = STOCKS;
+  static Pose pose = POSE_UNKNOWN;
   static uint32_t downAt = 0, drawnAt = 0, pageAt = 0, baroAt = 0;
   static bool down = false, dirty = true;
   uint32_t now = millis();
 
   float x, y, z;
   if (imu.read(x, y, z)) {
-    int r = orient.update(x, y, z, now);
-    if (r >= 0 && r != rotation) {
-      Serial.printf("rotation %d: %.2f %.2f %.2f\n", r, x, y, z);
-      rotation = r;
+    Pose p = orient.update(x, y, z, now);
+    if (p != POSE_UNKNOWN && p != pose) {
+      Serial.printf("pose %d: %.2f %.2f %.2f\n", p, x, y, z);
+      pose = p;
+      screen = BY_POSE[p];
+      rotation = orient.rotation(p);
       page = 0;
       pageAt = now;
       dirty = true;
     }
   }
-  if (orient.valid) screen = BY_ROTATION[rotation];
 
   if (!baroAt || now - baroAt > 10000) {
     baroAt = now;
@@ -146,10 +154,11 @@ void loop() {
     if (holding == 2) setupWifi();
     if (holding == 1) {
       if (imu.addr) calibrate();
+      pose = POSE_UNKNOWN;
       pageAt = now = millis();
     } else if (now - downAt > 30) {
       if (orient.valid) { page++; net::refresh = true; }
-      else { screen = (Screen)((screen + 1) % 3); rotation = screen == WEATHER ? 0 : 1; page = 0; }  // 방향을 모르면 버튼으로 넘긴다
+      else { screen = (Screen)((screen + 1) % 3); page = 0; }  // 방향을 모르면 버튼으로 넘긴다
       pageAt = now;
     }
     holding = 0;
