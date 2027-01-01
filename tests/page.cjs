@@ -22,13 +22,21 @@ const srv = http.createServer((q, a) => {
   a.writeHead(200, {'content-type': TYPE[path.extname(f)] || 'application/octet-stream'}); a.end(fs.readFileSync(f));
 });
 const init = () => {
-  const on = {};
+  const on = {}, fire = (n, e) => (on[n] || []).forEach(f => f(e));
   window.__f = {flash: new Uint8Array(4 << 20).fill(0x5A), chip: 0x120034E5, size: 4 << 20, log: [], sent: 0, cut: 0};
   const dev = vid => ({vendorId: vid, productId: vid === 0x303A ? 0x1001 : 0x811D, opened: false, open: async () => {}, close: async () => {},
     configuration: {interfaces: [2, 10, 255].map((c, i) => ({interfaceNumber: i, alternates: [{interfaceClass: c, endpoints: []}]}))},
+    // 공장 펌웨어: 1200bps(또는 DTR/RTS 순서)를 받으면 답하지 않고 사라진다. 통신 인터페이스는 폰이 쥐고 있어 recipient가 device여야 한다
+    controlTransferOut(s, d) {
+      const f = window.__f, go = f.obey === 'rate' && s.request === 0x20 && new DataView(d.buffer).getUint32(0, true) === 1200 || f.obey === 'line' && s.request === 0x22 && (f.line = (f.line || '') + s.value).endsWith('2310');
+      f.log.push([vid.toString(16), s.requestType, s.recipient, s.request, s.index].join(' '));
+      if (s.recipient !== 'device') return Promise.reject(new DOMException('not claimed', 'InvalidStateError'));
+      if (!go) return f.obey === 'refuse' ? Promise.reject(new DOMException('A transfer error has occurred.', 'NetworkError')) : Promise.resolve({status: 'ok'});
+      window.__pick = 'chip'; setTimeout(() => fire('disconnect', {device: this}), 100); return new Promise(() => {});
+    },
     claimInterface: async () => { throw new DOMException('Unable to claim interface.', 'NetworkError'); }});
   window.__pick = 'chip'; window.__known = false;
-  Object.defineProperty(navigator, 'usb', {configurable: true, value: {addEventListener: (n, f) => { on[n] = f; },
+  Object.defineProperty(navigator, 'usb', {configurable: true, value: {addEventListener: (n, f) => { (on[n] = on[n] || []).push(f); }, removeEventListener: (n, f) => { on[n] = on[n].filter(x => x !== f); },
     requestDevice: async o => { window.__filters = o.filters; if (window.__pick === 'none') throw new DOMException('No device selected.', 'NotFoundError'); if (window.__pick === 'factory') return dev(0x239A); window.__known = true; return dev(0x303A); },
     getDevices: async () => window.__known ? [dev(0x303A)] : []}});
   Object.defineProperty(navigator, 'serial', {configurable: true, value: undefined});
@@ -46,12 +54,13 @@ const init = () => {
   const L = JSON.parse(fs.readFileSync(path.join(ROOT, 'latest.json'))), img = fs.readFileSync(path.join(ROOT, L.file));
   const flash = (p, a, n) => p.evaluate(([a, n]) => Array.from(__f.flash.slice(a, a + n)), [a, n]).then(Buffer.from);
 
-  // 공장 펌웨어가 켜진 새 보드, 목록에 아무것도 없는 경우: 버튼 안내
+  // 공장 펌웨어가 켜진 새 보드: 버튼 없이 다운로드 모드로 넘기고, 한 번 더 골라 첫 설치
   let p = await open(); await shot(p, '1-start');
-  await p.evaluate(() => { __pick = 'factory'; }); await p.click('text=보드 연결'); await see(p, 'RST'); await shot(p, '2-factory');
-  await p.evaluate(() => { __pick = 'none'; }); await p.click('button:has-text("보드 연결")'); await see(p, 'RST');
-  // 새 보드 첫 설치
-  await p.evaluate(() => { __pick = 'chip'; }); await p.click('button:has-text("보드 연결")'); await see(p, '보드를 찾았어요'); await shot(p, '3-ready');
+  const factory = obey => p.evaluate(o => { __pick = 'factory'; __f.obey = o; __f.log = []; }, obey), log = () => p.evaluate(() => __f.log);
+  await factory('rate'); await p.click('text=보드 연결'); await see(p, '한 번만 더 골라'); await shot(p, '2-again');
+  assert.deepStrictEqual(await log(), ['239a class device 32 0']);
+  await p.evaluate(() => { __f.log = []; });
+  await p.click('text=보드 고르기'); await see(p, '보드를 찾았어요'); await shot(p, '3-ready');
   await p.click('text=펌웨어 넣기'); await see(p, '버전을 넣었어요'); await shot(p, '4-done');
   assert(img.equals(await flash(p, 0, img.length)), '플래시 내용이 이미지와 같다 (새 보드는 nvs도 비움)');
   assert.deepStrictEqual(await p.evaluate(() => __f.log), ['download', 'write e000', 'write 9000', 'write 0', 'restart']);
@@ -63,6 +72,13 @@ const init = () => {
   p = await open(); await p.evaluate(() => { __f.cut = 400000; }); await p.click('text=보드 연결'); await see(p, '보드를 찾았어요'); await p.click('text=펌웨어 넣기'); await see(p, '넣는 중에 끊겼어요'); await shot(p, '5-cut');
   await p.evaluate(() => { __f.cut = 0; }); await p.click('text=다시 해 보기'); await see(p, '보드를 찾았어요'); await p.click('text=펌웨어 넣기'); await see(p, '버전을 넣었어요');
   assert(img.equals(await flash(p, 0, img.length)));
+  // 1200bps를 못 알아듣는 공장 펌웨어는 DTR/RTS 순서로
+  p = await open(); await factory('line'); await p.click('text=보드 연결'); await see(p, '한 번만 더 골라');
+  // 둘 다 안 되면 버튼 안내와 이유, 버튼을 누른 뒤에는 그대로 설치
+  p = await open(); await factory('refuse'); await p.click('text=보드 연결'); await see(p, '자동으로 바뀌지 않았어요'); await see(p, '1200: NetworkError'); await see(p, 'RST'); await shot(p, '6-buttons');
+  await p.evaluate(() => { __pick = 'chip'; }); await p.click('button:has-text("보드 연결")'); await see(p, '보드를 찾았어요');
+  // 아무것도 안 고르면 선 안내, 계속 비면 버튼 안내
+  p = await open(); await p.evaluate(() => { __pick = 'none'; }); await p.click('text=보드 연결'); await see(p, '데이터가 되는 선'); await p.click('text=목록이 계속 비어 있어요'); await see(p, 'RST');
   // 다른 보드에는 쓰지 않는다
   p = await open(); await p.evaluate(() => { __f.size = 16 << 20; }); await p.click('text=보드 연결'); await see(p, '보드를 찾았어요'); await p.click('text=펌웨어 넣기'); await see(p, '16MB');
   assert(!(await p.evaluate(() => __f.log)).some(x => x.startsWith('write')));

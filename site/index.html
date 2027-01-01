@@ -51,8 +51,8 @@ footer a{color:var(--sub)}
   <div class="card" id="card"></div>
   <ol class="steps" id="steps">
     <li><span>보드를 이 폰·컴퓨터에 <b>데이터가 되는 USB-C 선</b>으로 연결</span></li>
-    <li><span>처음 넣는 보드는 <b>BOOT를 누른 채 RST</b>를 한 번 눌렀다 떼고, BOOT도 떼기<br>(한 번 넣은 뒤에는 필요 없으니, 첫 설치는 케이스에 넣기 전에)</span></li>
-    <li><span><b>보드 연결</b> → 목록에서 <b>USB JTAG/serial</b> → <b>펌웨어 넣기</b></span></li>
+    <li><span><b>보드 연결</b>을 누르고 목록에서 보드 고르기<br>새 보드는 <b>Feather ESP32-S3 TFT</b>, 한 번 넣은 보드는 <b>USB JTAG/serial</b></span></li>
+    <li><span>새 보드는 이름이 바뀌어서 <b>한 번 더</b> 골라요. 그다음 <b>펌웨어 넣기</b></span></li>
   </ol>
   <footer>지금 올라와 있는 버전 <span id="latest">확인 중</span> · <a id="file" href="#">파일로 받기</a> · <a href="https://github.com/JinwooJang/desk-status">소스</a> · <span id="build"></span></footer>
 </main>
@@ -63,10 +63,11 @@ footer a{color:var(--sub)}
  * 안드로이드 Chrome은 WebUSB, 컴퓨터의 Chrome·Edge는 Web Serial을 쓴다.
  * 폰이 시리얼 포트를 내주지 않으면 칩의 디버그 포트(jtag.js)로 넣는다. KM Bridge의 설치 페이지와 같은 방식이다.
  *
- * 공장 펌웨어가 도는 새 보드는 USB 이름이 다르고(239A) 넣을 길이 없어서, BOOT+RST로 칩의 다운로드 모드(303A:1001)를 켜야 한다.
- * 우리 펌웨어는 303A:1001로 보이므로 다음부터는 버튼이 필요 없다.
+ * 새 보드는 공장 펌웨어가 자기 USB(239A, "Feather ESP32-S3 TFT")를 쓰느라 칩의 포트(303A:1001)가 가려져 있다.
+ * 그 펌웨어는 Arduino로 만든 것이라 통신 속도를 1200으로 바꾸면 스스로 다운로드 모드로 넘어간다(toLoader). 그러면 다른 USB 장치가 되므로
+ * 브라우저에서 한 번 더 골라야 한다. 안 넘어가면 BOOT+RST를 안내한다. 우리 펌웨어는 303A:1001로 보여서 다음부터는 바로 된다.
  */
-const CHIP = {vendorId: 0x303A, productId: 0x1001}, FACTORY = 0x239A, BUILD = 1;
+const CHIP = {vendorId: 0x303A, productId: 0x1001}, FACTORY = 0x239A, BUILD = 2;
 const $ = id => document.getElementById(id);
 const esc = t => String(t).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -96,9 +97,10 @@ function draw() {
   $('steps').style.display = v.phase === 'start' || v.phase === 'nosupport' ? '' : 'none';
   if (v.phase === 'nosupport') c.innerHTML = '<div class="big no">' + ICON.x + '</div><h2>이 브라우저에서는 넣을 수 없어요</h2><p class="cap">'
     + (/iPhone|iPad|iPod/i.test(navigator.userAgent) ? 'iPhone·iPad의 브라우저는 USB로 보내는 기능이 없어요.<br>안드로이드 폰이나 컴퓨터에서 열어 주세요.' : '안드로이드 폰은 <b>Chrome</b>, 컴퓨터는 <b>Chrome</b>이나 <b>Edge</b>로 열어 주세요.') + '</p>';
-  else if (v.phase === 'start') c.innerHTML = ART + '<h2>보드를 USB로 연결하세요</h2><p class="cap">' + (v.msg ? esc(v.msg) : '연결한 뒤 아래 버튼을 눌러요') + '</p>' + btn('보드 연결', 'connect()', true) + why;
-  else if (v.phase === 'factory') c.innerHTML = '<h2>버튼을 한 번 눌러 주세요</h2><p class="cap">공장 펌웨어가 켜져 있는 새 보드예요.<br>처음 한 번만 이렇게 하면 돼요.</p>' + BOOT
-    + '<p class="cap">화면이 꺼지거나 멈추면 준비된 거예요.</p>' + btn('보드 연결', 'connect()', true);
+  else if (v.phase === 'start') c.innerHTML = ART + '<h2>보드를 USB로 연결하세요</h2><p class="cap">' + (v.msg ? esc(v.msg) : '연결한 뒤 아래 버튼을 눌러요') + '</p>' + btn('보드 연결', 'connect()', true) + (v.empty ? '<button class="lnk" onclick="byHand()">목록이 계속 비어 있어요</button>' : '') + why;
+  else if (v.phase === 'again') c.innerHTML = ART + '<h2>한 번만 더 골라 주세요</h2><p class="cap">새 보드가 펌웨어를 받을 준비를 마쳤어요.<br>이제 목록에 <b>USB JTAG/serial</b>로 나와요.</p>' + btn('보드 고르기', 'connect()', true);
+  else if (v.phase === 'factory') c.innerHTML = '<h2>버튼을 한 번 눌러 주세요</h2><p class="cap">' + (v.why ? '보드가 자동으로 바뀌지 않았어요.<br>' : '') + '처음 한 번만 이렇게 하면 돼요.</p>' + BOOT
+    + '<p class="cap">그다음 목록에서 <b>USB JTAG/serial</b>을 골라 주세요.</p>' + btn('보드 연결', 'connect()', true) + why;
   else if (v.phase === 'busy') c.innerHTML = '<h2><span class="spin"></span>' + esc(v.msg) + '</h2><p class="cap">선을 뽑지 마세요</p>';
   else if (v.phase === 'ready') {
     if (board.pick && !navigator.serial) c.innerHTML = '<div class="big no">' + ICON.x + '</div><h2>이 폰이 보드를 내주지 않아요</h2><p class="cap">컴퓨터의 <b>Chrome</b>이나 <b>Edge</b>에서 이 페이지를 열어 주세요.</p>' + btn('다시 연결', 'connect()') + why;
@@ -147,18 +149,49 @@ async function openDebug(dev) {
   try { await j.open(); const id = await j.id(); note('jtag ' + id.map(x => x.toString(16)).join(' ')); return {j, chip: id[0]}; }
   catch (e) { await j.close(); throw e; }
 }
+/* 공장 펌웨어를 다운로드 모드로 넘긴다: 1200bps로 바꾸기, 안 되면 esptool이 쓰는 DTR/RTS 순서. 넘어가면 그 장치는 사라진다.
+ * 폰에서는 통신 인터페이스를 폰이 쥐고 있어 claim할 수 없으므로, claim이 필요 없는 recipient 'device'로 보낸다(TinyUSB는 wIndex로 찾아간다). */
+async function toLoader(io, d) {
+  let gone = false;
+  const bye = e => { if (HOW === 'serial' || e.device === d) gone = true; }, left = async ms => { for (const end = Date.now() + ms; !gone && Date.now() < end;) await sleep(50); return gone; };
+  io.addEventListener('disconnect', bye);
+  try {
+    if (HOW === 'serial') {
+      const say = e => note('1200: ' + e.name + ' ' + e.message);      // 여는 도중에 재시작해도 오류로 끝난다
+      await d.open({baudRate: 1200}).then(() => d.setSignals({dataTerminalReady: false, requestToSend: false})).catch(say);
+      await d.close().catch(() => {});
+      return await left(4000);
+    }
+    await d.open();
+    const comm = d.configuration.interfaces.find(i => i.alternates.some(a => a.interfaceClass === 2));
+    if (!comm) throw new Error('no cdc');
+    const ask = (request, value, data) => d.controlTransferOut({requestType: 'class', recipient: 'device', request, value, index: comm.interfaceNumber}, new Uint8Array(data));
+    // 보드가 답하기 전에 재시작하면 오류로 끝나거나 끝나지 않는다. 성공은 장치가 사라졌는지로만 본다
+    ask(0x20, 0, [0xB0, 4, 0, 0, 0, 0, 8]).then(r => note('1200: ' + r.status), e => note('1200: ' + e.name + ' ' + e.message));
+    if (await left(3000)) return true;
+    for (const v of [0, 2, 3, 1, 0]) await Promise.race([ask(0x22, v, []).catch(e => note('line ' + v + ': ' + e.name)), sleep(300)]);
+    return await left(3000);
+  } catch (e) { note('switch: ' + e.name + ' ' + e.message); if (e.name === 'SecurityError' || e.name === 'NotAllowedError') throw e; return gone; }
+  finally { io.removeEventListener('disconnect', bye); if (HOW === 'usb' && !gone) d.close().catch(() => {}); }
+}
+async function fromFactory(io, d) {
+  V = {phase: 'busy', msg: '새 보드를 준비하는 중'}; draw();
+  const ok = await toLoader(io, d);
+  if (ok) await sleep(1200);      // 새 이름으로 다시 나타날 때까지
+  return ok ? 'again' : 'factory';
+}
 async function find(pick) {
   TRACE = [];
   if (HOW === 'serial') {
     const port = pick ? await navigator.serial.requestPort({filters: [{usbVendorId: CHIP.vendorId}, {usbVendorId: FACTORY}]})
       : (await navigator.serial.getPorts()).find(p => p.getInfo().usbProductId === CHIP.productId);
     if (!port) return null;
-    return port.getInfo().usbVendorId === FACTORY ? 'factory' : {port};
+    return port.getInfo().usbVendorId === FACTORY ? fromFactory(navigator.serial, port) : {port};
   }
   const dev = pick ? await navigator.usb.requestDevice({filters: [CHIP, {vendorId: FACTORY}]})
     : (await navigator.usb.getDevices()).find(d => d.vendorId === CHIP.vendorId && d.productId === CHIP.productId);
   if (!dev) return null;
-  if (dev.vendorId === FACTORY) return 'factory';
+  if (dev.vendorId === FACTORY) return fromFactory(navigator.usb, dev);
   const port = usbPort(dev);
   try { await port.open(); await port.close(); return {port}; }
   catch (e) { note('serial: ' + e.name + ' ' + e.message); try { await dev.close(); } catch (e2) {} }
@@ -166,20 +199,24 @@ async function find(pick) {
   catch (e) { note('jtag: ' + e.name + ' ' + e.message); return {pick: true}; }
 }
 let busy = false;
+window.byHand = () => { V = {phase: 'factory'}; draw(); };
 window.connect = async auto => {
   if (busy) return;
   busy = true;
   try {
     const b = await find(auto !== true);
-    if (b === 'factory') V = {phase: 'factory'};
+    if (b === 'again') V = {phase: 'again'};
+    else if (b === 'factory') V = {phase: 'factory', why: whyText()};
     else if (b) { board = b; V = {phase: 'ready', why: b.pick ? whyText() : ''}; }
     else return;
   } catch (e) {
     if (auto === true) return;
-    V = e.name === 'NotFoundError' ? {phase: 'factory'}      // 아무것도 안 고름: 목록에 없었을 가능성이 가장 크다
+    V = e.name === 'NotFoundError' ? V.phase === 'again' || V.phase === 'factory' ? {phase: 'factory'}
+      : {phase: 'start', empty: true, msg: '목록에서 보드를 골라 주세요. 아무것도 안 나오면 선을 다시 꽂거나 데이터가 되는 선으로 바꿔 보세요'}
       : {phase: 'start', msg: e.name === 'SecurityError' || e.name === 'NotAllowedError' ? '보드 접근을 물으면 허용을 눌러 주세요' : '보드를 열지 못했어요. 아래 회색 글씨를 알려 주세요', why: whyText(e)};
   } finally { busy = false; }
   draw();
+  if (V.phase === 'again') connect(true);      // 전에 허용한 적이 있으면 고르지 않아도 된다
 };
 
 /* ---------------------------------------------------------------- 칩에 쓰기: 두 길이 같은 모양
@@ -302,7 +339,7 @@ $('build').textContent = 'p' + BUILD;
 loadLatest();
 /* 한 번 허용한 보드는 꽂기만 해도 알아본다 */
 if (HOW) {
-  const io = HOW === 'usb' ? navigator.usb : navigator.serial, auto = () => { if (V.phase === 'start' || V.phase === 'factory') connect(true); };
+  const io = HOW === 'usb' ? navigator.usb : navigator.serial, auto = () => { if (['start', 'again', 'factory'].includes(V.phase)) connect(true); };
   io.addEventListener('connect', () => setTimeout(auto, 600));
   io.addEventListener('disconnect', () => { if (V.phase === 'ready') { board = null; V = {phase: 'start', msg: '선이 빠졌어요. 다시 꽂으면 이어서 해요'}; draw(); } });
   auto();

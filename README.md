@@ -15,8 +15,13 @@ TENSTAR TS-ESP32-S3 보드(ESP32-S3FH4R2, 1.14" ST7789, BMP280, QMI8658C)를 돌
 안드로이드 폰이나 컴퓨터의 Chrome에서 **[jinwoojang.github.io/desk-status](https://jinwoojang.github.io/desk-status/)** 를 엽니다.
 
 1. 보드를 데이터가 되는 USB-C 선으로 연결합니다.
-2. 처음 넣는 보드는 **BOOT를 누른 채 RST**를 한 번 눌렀다 떼고 BOOT도 뗍니다. 공장 펌웨어가 도는 동안에는 웹페이지가 칩에 닿지 못해서입니다. 한 번 넣은 뒤에는 필요 없으니, 첫 설치는 케이스에 넣기 전에 하세요.
-3. **보드 연결** → **USB JTAG/serial** → **펌웨어 넣기**.
+2. **보드 연결**을 누르고 목록에서 보드를 고릅니다. 새 보드는 **Feather ESP32-S3 TFT**, 한 번 넣은 보드는 **USB JTAG/serial**로 나옵니다.
+3. 새 보드는 페이지가 다운로드 모드로 바꾼 뒤 **USB JTAG/serial**로 이름이 바뀝니다. 한 번 더 고릅니다.
+4. **펌웨어 넣기**를 누릅니다.
+
+새 보드가 자동으로 바뀌지 않으면 페이지가 버튼 순서(BOOT를 누른 채 RST를 한 번 눌렀다 떼고 BOOT도 떼기)를 안내합니다. 그래서 첫 설치는 케이스에 넣기 전에 하는 편이 좋습니다.
+
+공장 펌웨어는 자기 USB 장치를 쓰느라 칩의 포트를 가립니다. Arduino로 만든 펌웨어라서 통신 속도를 1200으로 바꾸면 스스로 다운로드 모드로 재시작하는데, 페이지가 이 신호를 보냅니다. 우리 펌웨어는 칩의 포트를 그대로 쓰므로 다음부터는 이 단계가 없습니다.
 
 컴퓨터에서 명령으로 넣으려면 같은 페이지의 "파일로 받기"로 받은 파일을 `esptool --chip esp32s3 write-flash 0x0 desk-status-x.x.x.bin` 으로 씁니다. 이 방법은 저장된 설정도 지웁니다.
 
@@ -82,7 +87,7 @@ Claude Code가 중계 서버와 다른 컴퓨터에서 돌면 그쪽 `config.jso
 
 핀과 센서 주소는 같은 보드에서 돌려 본 공개 코드와 맞췄지만([1](https://github.com/gabfec/tenstar_s3_sensor), [2](https://github.com/mrred2k/Esp32-s3-Tft), [3](https://github.com/dangtrandang/especc)) 이 펌웨어는 아직 실물에서 켜 보지 않았습니다.
 
-- [ ] 폰에서 설치: BOOT+RST 뒤 목록에 USB JTAG/serial이 나오는지, 끝까지 들어가는지
+- [ ] 폰에서 첫 설치: Feather ESP32-S3 TFT를 고르면 버튼 없이 USB JTAG/serial로 바뀌는지, 끝까지 들어가는지
 - [ ] 보드 점검: 색이 빨강·초록·파랑 순서인지, 가장자리가 잘리거나 밀리지 않는지, 센서 두 개가 초록인지
 - [ ] 방향 맞추기 뒤 세움, 눕힘, 뒤집음에서 화면이 바뀌고 글자가 바로 서는지 (세로로 들었을 때도)
 - [ ] QR로 Wi-Fi에 붙고 설정 화면이 저절로 뜨는지, 저장 뒤 날씨와 시각이 나오는지
