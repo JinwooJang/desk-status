@@ -6,15 +6,12 @@
 #include "model.h"
 #include "orient.h"
 #include "ui.h"
-#include "board.h"
+#include "screen.h"
 #include "config.h"
 #include "net.h"
 #include "portal.h"
 #include "version.h"
 
-static board::Display lcd;
-static LGFX_Sprite canvas;
-alignas(4) static uint16_t frame[240 * 135];  // 가로와 세로가 같은 버퍼를 나눠 쓴다
 static board::Imu imu;
 static board::Barometer baro;
 static Orient orient;
@@ -23,50 +20,12 @@ static Config config;
 static float hpa = NAN;
 constexpr int BRIGHT = 200;
 
-static uint16_t *sheet[2];  // 전환할 때 쓰는 앞 화면과 다음 화면(PSRAM). 없으면 전환 없이 바로 바뀐다
-
 // 지금 화면에 무엇이 나와 있는지. 바뀌면 바뀐 것에 맞는 전환을 고른다
 struct View {
   int screen = -1, page = 0, rotation = 1, sky = -1;  // screen -1: 모름(바로 그린다), sky: 움직이는 날씨의 종류와 낮밤, -1이면 멈춘 화면
   bool operator==(const View &o) const { return screen == o.screen && page == o.page && rotation == o.rotation && sky == o.sky; }
 };
 constexpr int HOLD = 10;  // BOOT를 누르고 있을 때의 안내
-
-static void setRotation(int r) {
-  bool landscape = r & 1;
-  lcd.waitDMA();  // 아직 보내는 중인 그림 위에 그리지 않게
-  canvas.setBuffer(frame, landscape ? 240 : 135, landscape ? 135 : 240, 16);
-  lcd.setRotation(r);
-}
-static void show() { lcd.startWrite(); canvas.pushSprite(&lcd, 0, 0); lcd.endWrite(); }
-
-// 초당 60장에 맞춰 기다렸다가 지금 시각(마이크로초)을 돌려준다
-constexpr int64_t STEP = 16667;
-static int64_t tick = 0;  // 마지막으로 장을 내보낸 시각
-static uint32_t pace() {
-  tick += STEP;
-  int64_t left = tick - esp_timer_get_time();
-  if (left < -STEP || left > STEP) tick = esp_timer_get_time();  // 많이 늦었으면 따라잡으려 하지 않는다
-  static int busy = 0;
-  if (left < 1000 && ++busy >= 16) { busy = 0; delay(1); }  // 쉴 틈이 없어도 다른 태스크가 밀리지 않게
-  while ((left = tick - esp_timer_get_time()) > 0) if (left > 2000) { busy = 0; delay(1); } else delayMicroseconds(left);
-  return micros();
-}
-// 한 장을 세 띠로 나눠, 앞 띠를 보내는 동안 다음 띠를 그린다. 한 장을 보내는 데만 13ms라 이렇게 겹쳐야 버퍼 하나로 60장이 나온다.
-// draw(띠, 하늘의 시각). 시각은 한 장 안에서 같아야 띠 사이가 어긋나지 않는다. 끝나면 frame에는 지금 보이는 그림이 그대로 남는다
-template <class F> static uint32_t beam(F draw) {
-  uint32_t at = 0;
-  float t = ((tick + STEP) % (int64_t)(sky::LOOP * 1000000)) / 1e6f;
-  int w = canvas.width(), h = canvas.height(), rows = h / 3;
-  for (int i = 0; i < 3; i++) {
-    paint::Band b{frame + i * rows * w, w, h, i * rows, (i + 1) * rows};
-    draw(b, t);
-    lcd.waitDMA();
-    if (!i) at = pace();
-    lcd.pushImageDMA(0, b.y0, w, rows, (lgfx::swap565_t *)b.px);
-  }
-  return at;
-}
 
 static void waitRelease() {
   while (board::pressed()) delay(10);
