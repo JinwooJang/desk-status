@@ -1,0 +1,11 @@
+{
+ "version": "0.5.0",
+ "file": "desk-status-0.5.0.bin",
+ "size": 2262848,
+ "sha256": "24cabe7fe866cd268eee9d65bb40eb5f8f5b4c9d5972c6322db00f90212f4d85",
+ "nvs": [
+  36864,
+  57344
+ ],
+ "app": 65536
+}
