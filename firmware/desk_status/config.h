@@ -47,6 +47,23 @@ struct Config {
     p.putBytes("orient", v, sizeof v);
     p.end();
   }
+  // 모래시계의 시간과 고도계의 최고 기록
+  static void saveToys(int pick, float speed, float rise) {
+    Preferences p;
+    p.begin("desk", false);
+    p.putInt("sand", pick);
+    p.putFloat("lift_v", speed);
+    p.putFloat("lift_h", rise);
+    p.end();
+  }
+  static void loadToys(int &pick, float &speed, float &rise) {
+    Preferences p;
+    if (!p.begin("desk", true)) return;
+    pick = p.getInt("sand", pick);
+    speed = p.getFloat("lift_v", 0);
+    rise = p.getFloat("lift_h", 0);
+    p.end();
+  }
   static bool loadOrient(Orient &o) {
     Preferences p;
     float v[4];

@@ -283,7 +283,8 @@ inline void weather(Canvas &g, const Model &m, float t = 0) {
 enum Screen { STOCKS, TASKS, WEATHER };
 // 중계 서버를 넣지 않은 보드는 주가와 진행률이 없으니 어느 자세든 날씨만 보여 준다
 inline Screen shownScreen(const Model &m, Screen s) { return m.feedSet ? s : WEATHER; }
-inline int shownPage(const Model &m, Screen s, int page) { return s == WEATHER || m.feedAge == NEVER ? 0 : page % (s == STOCKS ? stockPages(m) : taskPages(m)); }
+inline int pages(const Model &m, Screen s) { return s == WEATHER || m.feedAge == NEVER ? 1 : s == STOCKS ? stockPages(m) : taskPages(m); }
+inline int shownPage(const Model &m, Screen s, int page) { return page % pages(m, s); }
 inline void draw(Canvas &g, const Model &m, Screen s, int page, float t = 0) {
   s = shownScreen(m, s);
   if (s == WEATHER) weather(g, m, t);

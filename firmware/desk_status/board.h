@@ -62,7 +62,7 @@ inline bool writeReg(uint8_t addr, uint8_t reg, uint8_t v) {
   return Wire.endTransmission() == 0;
 }
 
-// QMI8658C: 가속도만 쓴다 (±4g, 약 125Hz)
+// QMI8658C: 가속도 ±4g, 약 125Hz. 자이로(±512dps, 약 112Hz)는 쓸 때만 켠다
 struct Imu {
   uint8_t addr = 0;
   bool begin() {
@@ -86,6 +86,18 @@ struct Imu {
     z = (int16_t)(r[5] << 8 | r[4]) / 8192.0f;
     return true;
   }
+  void gyro(bool on) const {
+    if (!addr) return;
+    writeReg(addr, 0x04, 0x56);
+    writeReg(addr, 0x08, on ? 0x03 : 0x01);
+  }
+  // 센서의 z축을 중심으로 도는 빠르기(rad/s). z축이 나를 볼 때 시계 반대 방향이 +
+  bool spin(float &w) const {
+    uint8_t r[2];
+    if (!addr || !readRegs(addr, 0x3F, r, 2)) return false;
+    w = (int16_t)(r[1] << 8 | r[0]) / 64.0f * 0.0174533f;
+    return true;
+  }
 };
 
 // BMP280: 기압만 보여 준다. 온도는 칩 열 때문에 방 온도보다 높게 나온다
@@ -105,6 +117,13 @@ struct Barometer {
       return true;
     }
     return false;
+  }
+  // 고도계는 초당 20번 넘게 재고 필터를 줄인다. 설정은 쉬는 상태에서만 확실히 바뀐다
+  void fast(bool on) const {
+    if (!addr) return;
+    writeReg(addr, 0xF4, 0x54);
+    writeReg(addr, 0xF5, on ? 0x08 : 0x90);
+    writeReg(addr, 0xF4, 0x57);
   }
   bool read(float &hpa, float &celsius) const {
     uint8_t r[6];

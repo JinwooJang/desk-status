@@ -40,7 +40,7 @@ def vlw(path, size, chars):
 def main():
     src = "".join(p.read_text("utf-8") for p in SKETCH.glob("*.h")) + (SKETCH / "desk_status.ino").read_text("utf-8")
     ui = "".join(c for c in set(src) if "가" <= c <= "힣")
-    digits = "0123456789-°.,"
+    digits = "0123456789-+:°.,"
     out = ["/* tools/make_fonts.py가 만든 파일. Pretendard, SIL Open Font License 1.1 */"]
     for name, weight, size, chars in [
         ("label", "Medium", 14, ASCII + ui + "°…"), ("body", "SemiBold", 18, ASCII + HANGUL + "°…·"),

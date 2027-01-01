@@ -14,5 +14,7 @@ if [ ! -f $B/lgfx.a ]; then
   ar rcs $B/lgfx.a $B/[0-9]*.o
 fi
 gcc -c firmware/desk_status/fonts_data.c -o $B/fonts.o
-g++ -std=c++17 -O1 -Wall -Wextra -DLGFX_LINUX_FB -isystem "$L" -isystem "$LIBS/ArduinoJson/src" tests/preview.cpp $B/fonts.o $B/lgfx.a -lpthread -o $B/preview
-$B/preview "$O"
+for t in preview toys; do
+  g++ -std=c++17 -O1 -Wall -Wextra -DLGFX_LINUX_FB -isystem "$L" -isystem "$LIBS/ArduinoJson/src" tests/$t.cpp $B/fonts.o $B/lgfx.a -lpthread -o $B/$t
+  $B/$t "$O"
+done

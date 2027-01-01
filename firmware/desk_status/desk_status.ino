@@ -1,11 +1,12 @@
 // 책상용 상태 표시기: 보드를 돌려 세우면 화면이 바뀐다.
 //   중계 서버를 넣지 않았으면 어느 자세든 날씨
 //   세움 = 주가, 화면을 위로 눕힘 = 날씨와 기압, 세워서 뒤집음 = 작업 진행률 (케이스 없이 세로로 들면 날씨의 세로 화면)
-// BOOT 짧게: 다음 쪽 · 2초: 방향 맞추기 · 5초: Wi-Fi 설정
+// BOOT 짧게: 다음 쪽, 마지막 쪽에서는 스노우볼 시계 → 모래시계 → 고도계 → 처음으로 (toys.h) · 2초: 방향 맞추기 · 5초: Wi-Fi 설정
 #include <LovyanGFX.hpp>
 #include "model.h"
 #include "orient.h"
 #include "ui.h"
+#include "toys.h"
 #include "screen.h"
 #include "config.h"
 #include "net.h"
@@ -18,14 +19,18 @@ static Orient orient;
 static PressureTrend trend;
 static Config config;
 static float hpa = NAN;
+static toys::Box play;
 constexpr int BRIGHT = 200;
 
 // 지금 화면에 무엇이 나와 있는지. 바뀌면 바뀐 것에 맞는 전환을 고른다
 struct View {
   int screen = -1, page = 0, rotation = 1, sky = -1;  // screen -1: 모름(바로 그린다), sky: 움직이는 날씨의 종류와 낮밤, -1이면 멈춘 화면
+  bool toy() const { return screen >= 20; }
+  bool live() const { return sky >= 0 || toy(); }  // loop가 계속 그리는 화면
   bool operator==(const View &o) const { return screen == o.screen && page == o.page && rotation == o.rotation && sky == o.sky; }
 };
 constexpr int HOLD = 10;  // BOOT를 누르고 있을 때의 안내
+constexpr int TOY = 20;   // 센서로 노는 화면 (toys::Kind를 더한다)
 
 static void waitRelease() {
   while (board::pressed()) delay(10);
@@ -161,6 +166,9 @@ void setup() {
   lcd.fillScreen(0);
   lcd.startWrite();  // 이 선에는 화면만 있으니 계속 잡고 있는다
   for (auto &p : sheet) p = (uint16_t *)heap_caps_malloc(sizeof frame, MALLOC_CAP_SPIRAM);
+  play.back = (uint16_t *)heap_caps_malloc(sizeof frame, MALLOC_CAP_SPIRAM);
+  Config::loadToys(play.sand.pick, play.lift.bestSpeed, play.lift.bestRise);
+  if (play.sand.pick < 0 || play.sand.pick >= toys::Sand::TIMES) play.sand.pick = 2;
   setRotation(1);
   bool fonts = loadFonts();
   bool imuOk = imu.begin(), baroOk = baro.begin();
@@ -179,7 +187,7 @@ void setup() {
 
 static const ui::Screen BY_POSE[POSE_COUNT] = {ui::STOCKS, ui::WEATHER, ui::TASKS, ui::WEATHER, ui::WEATHER};
 
-static void led(const Model &m) {
+static void led(const Model &m, uint32_t over) {
   static uint32_t last = 0xFFFFFFFF;
   uint32_t c = 0;
   if (m.feedAge != NEVER && m.feedAge < 180)
@@ -187,44 +195,86 @@ static void led(const Model &m) {
       if (m.tasks[i].state == TASK_FAIL) c = 0x180000;
       else if (m.tasks[i].state == TASK_WAIT && !c) c = 0x140800;
     }
+  if (over) c = over;
   if (c == last) return;
   last = c;
   rgbLedWrite(board::PIN_LED, c >> 16, c >> 8 & 255, c & 255);
 }
 
+// 센서로 노는 화면으로 들어가거나(k) 나온다(NONE). 센서는 그 화면에 필요한 만큼만 빠르게 돌린다
+static void enterToy(toys::Kind k, const Model &m, bool flipped) {
+  if (play.kind == toys::GLOBE) imu.gyro(false);
+  if (play.kind == toys::LIFT) baro.fast(false);
+  if (k == toys::GLOBE) imu.gyro(true);
+  if (k == toys::LIFT) baro.fast(true);
+  play.enter(k, m, flipped);
+  console.printf("toy %d\n", k);
+}
+
+// 센서를 읽어 지난 장부터 지금까지만큼 움직인다
+static void stepToy(int rotation) {
+  static uint32_t last = 0, baroAt = 0;
+  uint32_t now = micros();
+  float dt = fminf((now - last) / 1e6f, 0.5f), x, y, z, w, p, c;
+  last = now;
+  toys::Motion m;
+  if (imu.read(x, y, z)) orient.gravity(x, y, rotation, m.gx, m.gy);
+  if (play.kind == toys::GLOBE && imu.spin(w)) m.spin = -w * orient.nz;
+  play.step(m, dt);
+  if (play.kind == toys::LIFT && now - baroAt >= 45000) {
+    if (baro.read(p, c)) play.lift.sample(p, fminf((now - baroAt) / 1e6f, 0.5f));
+    baroAt = now;
+  }
+  // 모래가 다 떨어지면 8초 동안 화면 밝기가 숨을 쉰다
+  static int light = BRIGHT;
+  float done = play.kind == toys::SAND ? play.sand.sinceDone : 9;
+  int want = done < 8 ? BRIGHT * (0.55f + 0.45f * cosf(done * 6.2831853f)) : BRIGHT;
+  if (want != light) board::backlight(light = want);
+  // 고른 시간과 최고 기록은 꺼도 남는다
+  static int pick = play.sand.pick;
+  if ((play.sand.pick != pick && play.sand.state != toys::Sand::ADJUST) || play.lift.record) {
+    pick = play.sand.pick;
+    play.lift.record = false;
+    Config::saveToys(pick, play.lift.bestSpeed, play.lift.bestRise);
+  }
+}
+
 // 데이터와 보기가 바뀌었을 때 화면을 맞춘다. 움직이는 날씨는 여기서 글자만 준비하고 loop가 계속 그린다
 static void refresh(const Model &m, const View &v, View &shown, ui::Overlay &ink, std::string &key) {
-  bool moved = !(v == shown), plain = shown.screen < 0 || shown.screen >= HOLD || v.screen >= HOLD;
-  bool turn = moved && !plain && v.rotation != shown.rotation;
-  bool blend = moved && !plain && !turn && sheet[0] && sheet[1];
-  std::string now = v.sky < 0 ? "" : ui::weatherKey(m);
-  if (v.sky >= 0 && !moved && now == key) return;
+  auto note = [](int s) { return s < 0 || (s >= HOLD && s < TOY); };
+  bool moved = !(v == shown), plain = note(shown.screen) || note(v.screen);
+  bool same = v.toy() && v.screen == shown.screen;  // 노는 화면은 뒤집어도 물건이 그대로 있는 것처럼 바로 돌린다
+  bool turn = moved && !plain && !same && v.rotation != shown.rotation;
+  bool blend = moved && !plain && !same && !turn && sheet[0] && sheet[1];
+  std::string now = v.toy() ? play.key(m) : v.sky < 0 ? "" : ui::weatherKey(m);
+  if (v.live() && !moved && now == key) return;
   if (turn) for (int i = 9; i >= 0; i--) { board::backlight(BRIGHT * i * i / 100); delay(12); }  // 어두워진 사이에 방향을 바꾼다
   lcd.waitDMA();
   if (blend) memcpy(sheet[0], frame, sizeof frame);
   setRotation(v.rotation);
-  if (v.sky >= 0) {
+  if (v.live()) {
     canvas.fillScreen(0);
-    ui::weatherText(canvas, m, ui::INK);
+    if (v.toy()) play.text(canvas, m); else ui::weatherText(canvas, m, ui::INK);
     ink.capture(canvas);
   } else if (v.screen >= HOLD) ui::hold(canvas, v.screen - HOLD);
   else ui::draw(canvas, m, (ui::Screen)v.screen, v.page);
   auto next = [&](const paint::Band &b, float t) {
-    if (v.sky >= 0) ui::weatherBand(b, m, ink, t);
+    if (v.toy()) play.band(b, ink);
+    else if (v.sky >= 0) ui::weatherBand(b, m, ink, t);
     else memcpy(b.px, sheet[1] + b.y0 * b.w, b.w * (b.y1 - b.y0) * 2);
   };
   if (blend) {
-    bool sideways = v.sky < 0 && v.screen == shown.screen && v.page != shown.page;  // 같은 화면의 다음 쪽은 옆으로, 나머지는 겹쳐서
-    if (v.sky < 0) memcpy(sheet[1], frame, sizeof frame);
+    bool sideways = !v.live() && v.screen == shown.screen && v.page != shown.page;  // 같은 화면의 다음 쪽은 옆으로, 나머지는 겹쳐서
+    if (!v.live()) memcpy(sheet[1], frame, sizeof frame);
     uint32_t from = micros(), span = sideways ? 450000 : 350000;
     for (float k = 0; k < 1;) {
       k = fminf(1, (micros() - from + 16667) / (float)span);
       if (sideways) { float e = 1 - (1 - k) * (1 - k) * (1 - k); beam([&](const paint::Band &b, float) { paint::slide(b, sheet[0], sheet[1], b.w * e + 0.5f); }); }
       else beam([&](const paint::Band &b, float t) { next(b, t); paint::fade(b, sheet[0], k * 32 + 0.5f); });
     }
-  } else if (v.sky < 0) show();
+  } else if (!v.live()) show();
   if (turn) for (int i = 1; i <= 16; i++) {
-    if (v.sky >= 0) beam(next); else delay(14);
+    if (v.live()) beam(next); else delay(14);
     board::backlight(BRIGHT * i * i / 256);
   }
   shown = v;
@@ -258,7 +308,8 @@ void loop() {
       console.printf("pose %d: %.2f %.2f %.2f\n", p, x, y, z);
       pose = p;
       screen = BY_POSE[p];
-      rotation = orient.rotation(p);
+      if (!play.kind) rotation = orient.rotation(p);
+      else if (p == POSE_STAND || p == POSE_FLIP) { rotation = orient.rotation(p); play.turn(rotation == 3); }
       page = 0;
       pageAt = now;
       dirty = true;
@@ -288,16 +339,25 @@ void loop() {
       pose = POSE_UNKNOWN;
       pageAt = now = millis();
     } else if (now - downAt > 30) {
-      if (orient.valid) { page++; net::refresh = true; }
-      else { screen = (ui::Screen)((screen + 1) % 3); page = 0; }  // 방향을 모르면 버튼으로 넘긴다
+      // 남은 쪽이 있으면 다음 쪽(방향을 모르면 다음 화면), 없으면 센서로 노는 화면으로
+      bool more = !play.kind && m.feedSet && (orient.valid ? page % ui::pages(m, screen) + 1 < ui::pages(m, screen) : screen < ui::WEATHER);
+      if (more && orient.valid) page++;
+      else if (more) { screen = (ui::Screen)(screen + 1); page = 0; }
+      else {
+        toys::Kind k = (toys::Kind)((play.kind + 1) % toys::KINDS);
+        rotation = k == toys::NONE ? (pose == POSE_UNKNOWN ? 1 : orient.rotation(pose)) : rotation == 3 ? 3 : 1;
+        enterToy(k, m, rotation == 3);
+        if (k == toys::NONE) { page = 0; if (!orient.valid) screen = ui::STOCKS; }
+      }
+      if (!play.kind) net::refresh = true;
       pageAt = now;
     }
     holding = 0;
     dirty = true;
   }
-  if (now - pageAt > 7000) { page++; pageAt = now; dirty = true; }
+  if (!play.kind && now - pageAt > 7000) { page++; pageAt = now; dirty = true; }
 
-  if (dirty || now - drawnAt > 1000) {
+  if (dirty || now - drawnAt > (play.kind ? 150 : 1000)) {
     dirty = false;
     drawnAt = now;
     m = net::snapshot();
@@ -308,10 +368,15 @@ void loop() {
     v.screen = ui::shownScreen(m, screen);
     v.page = ui::shownPage(m, (ui::Screen)v.screen, page);
     if (v.screen == ui::WEATHER && m.hasWeather) v.sky = sky::kindOf(m.code) * 2 + m.day;
+    if (play.kind) { play.look(m); v.screen = TOY + play.kind; v.page = 0; v.sky = -1; }
     if (holding) { v.screen = HOLD + holding; v.page = 0; v.sky = -1; }
     refresh(m, v, shown, ink, key);
-    led(m);
+    bool done = play.kind == toys::SAND && play.sand.sinceDone < 8;
+    led(m, done ? ((int)(play.sand.sinceDone * 2) & 1 ? 0x000400 : 0x002808) : 0);
   }
-  if (shown.sky >= 0) beam([&](const paint::Band &b, float t) { ui::weatherBand(b, m, ink, t); });
+  if (shown.toy()) {
+    stepToy(rotation);
+    beam([&](const paint::Band &b, float) { play.band(b, ink); });
+  } else if (shown.sky >= 0) beam([&](const paint::Band &b, float t) { ui::weatherBand(b, m, ink, t); });
   else delay(30);
 }
