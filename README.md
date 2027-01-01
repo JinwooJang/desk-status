@@ -15,7 +15,7 @@ TENSTAR TS-ESP32-S3 보드(ESP32-S3FH4R2, 1.14" ST7789, BMP280, QMI8658C)를 돌
 안드로이드 폰이나 컴퓨터의 Chrome에서 **[jinwoojang.github.io/desk-status](https://jinwoojang.github.io/desk-status/)** 를 엽니다.
 
 1. 보드를 데이터가 되는 USB-C 선으로 연결합니다.
-2. 처음 넣는 보드는 **BOOT를 누른 채 RST**를 한 번 눌렀다 떼고 BOOT도 뗍니다. 공장 펌웨어가 도는 동안에는 웹페이지가 칩에 닿지 못해서입니다. 한 번 넣은 뒤에는 필요 없습니다.
+2. 처음 넣는 보드는 **BOOT를 누른 채 RST**를 한 번 눌렀다 떼고 BOOT도 뗍니다. 공장 펌웨어가 도는 동안에는 웹페이지가 칩에 닿지 못해서입니다. 한 번 넣은 뒤에는 필요 없으니, 첫 설치는 케이스에 넣기 전에 하세요.
 3. **보드 연결** → **USB JTAG/serial** → **펌웨어 넣기**.
 
 컴퓨터에서 명령으로 넣으려면 같은 페이지의 "파일로 받기"로 받은 파일을 `esptool --chip esp32s3 write-flash 0x0 desk-status-x.x.x.bin` 으로 씁니다. 이 방법은 저장된 설정도 지웁니다.
