@@ -239,15 +239,22 @@ inline void calibrate(Canvas &g, int step, bool ok, int pct) {
   if (ok && w >= 6) g.fillRoundRect(40, 116, w, 6, 3, rgb(g, OK));
 }
 
-// Wi-Fi 설정: 폰 카메라로 QR을 찍으면 보드의 Wi-Fi에 붙는다
-inline void setup(Canvas &g, const char *ssid, const char *pass) {
+// Wi-Fi 설정: 폰 카메라로 QR을 찍으면 보드의 Wi-Fi에 붙는다. 폰이 USB로 붙어 있으면 알림을 누르라고 알린다
+inline void setup(Canvas &g, const char *ssid, const char *pass, bool usbPhone) {
   clear(g);
+  if (usbPhone) {
+    text(g, &F_LABEL, OK, "폰과 USB로 연결됐어요", 120, 22, lgfx::middle_center);
+    text(g, &F_BODY, TEXT, "폰에 뜬 알림", 120, 54, lgfx::middle_center);
+    text(g, &F_BODY, TEXT, "'네트워크에 로그인'을", 120, 77, lgfx::middle_center);
+    text(g, &F_BODY, TEXT, "눌러 주세요", 120, 100, lgfx::middle_center);
+    return;
+  }
   char q[96];
   snprintf(q, sizeof q, "WIFI:T:WPA;S:%s;P:%s;;", ssid, pass);
   g.fillRoundRect(6, 12, 111, 111, 6, rgb(g, 0xFFFFFF));
   g.qrcode(q, 12, 18, 99, 3);
-  text(g, &F_BODY, TEXT, "Wi-Fi 설정", 126, 18, lgfx::middle_left);
-  text(g, &F_LABEL, SUB, "폰 카메라로 찍기", 126, 39, lgfx::middle_left);
+  text(g, &F_BODY, TEXT, "Wi-Fi 설정", 126, 16, lgfx::middle_left);
+  text(g, &F_LABEL, SUB, "USB로 꽂거나 찍기", 126, 37, lgfx::middle_left);
   text(g, &F_LABEL, SUB, "이름", 126, 62, lgfx::middle_left);
   text(g, &F_LABEL, TEXT, ssid, 126, 78, lgfx::middle_left);
   text(g, &F_LABEL, SUB, "비밀번호", 126, 98, lgfx::middle_left);

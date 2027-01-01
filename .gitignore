@@ -3,3 +3,4 @@ firmware/desk_status/fonts_data.c
 relay/config.json
 __pycache__/
 node_modules/
+firmware/desk_status/web_data.h

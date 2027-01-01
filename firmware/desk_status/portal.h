@@ -1,135 +1,206 @@
-// Wi-Fi 설정. 보드가 잠깐 Wi-Fi를 열고, 폰이 붙으면 설정 화면을 띄운다. 비밀번호는 매번 새로 만든다.
+// 설정 화면과 설정 명령. 들어오는 길은 셋이고 명령은 같다.
+//   USB 네트워크 http://192.168.7.1 (폰의 "네트워크에 로그인" 알림) · 보드가 여는 Wi-Fi http://192.168.4.1 · 설치 페이지에서 USB로(usblink.h)
+// 집 Wi-Fi 쪽에서는 열리지 않는다. 비밀번호와 토큰은 넣기만 되고 다시 읽을 수는 없다.
 #pragma once
-#include <DNSServer.h>
-#include <WebServer.h>
+#include <ArduinoJson.h>
 #include <WiFi.h>
+#include <esp_http_server.h>
 #include <esp_random.h>
+#include <lwip/sockets.h>
+#include <mutex>
+#include <vector>
 #include "config.h"
+#include "net.h"
+#include "parse.h"
+#include "usblink.h"
+#include "version.h"
+#include "web_data.h"
 
 namespace portal {
-struct City { const char *name; float lat, lon; };
-inline const City CITIES[] = {{"서울", 37.57, 126.98}, {"수원", 37.26, 127.03}, {"부산", 35.18, 129.08}, {"대전", 36.35, 127.38}, {"제주", 33.50, 126.53},
-  {"두바이", 25.20, 55.27}, {"아부다비", 24.45, 54.38}, {"리야드", 24.71, 46.68}, {"도쿄", 35.68, 139.69}, {"싱가포르", 1.35, 103.82},
-  {"런던", 51.51, -0.13}, {"뉴욕", 40.71, -74.01}, {"샌프란시스코", 37.77, -122.42}};
+struct Found { String name; int rssi; bool locked; };
+static std::mutex lock;
+static Config cfg;
+static bool saved = false, loader = false, scanning = false, apOn = false, failed = false;
+static std::vector<Found> found;
 
-inline String esc(const String &s) {
-  String o;
-  for (char c : s) {
-    if (c == '&') o += "&amp;";
-    else if (c == '<') o += "&lt;";
-    else if (c == '>') o += "&gt;";
-    else if (c == '"') o += "&quot;";
-    else if (c == '\'') o += "&#39;";
-    else o += c;
+// 연결을 시도하는 중에는 칩이 찾기를 거절하므로 잠깐 멈췄다가 끝나면 다시 연결한다
+static void startScan() {
+  if (scanning) return;
+  if (apOn) WiFi.mode(WIFI_AP_STA);
+  else if (WiFi.status() != WL_CONNECTED) {
+    WiFi.mode(WIFI_STA);
+    net::pause(true);
   }
-  return o;
+  scanning = true;
+  failed = WiFi.scanNetworks(true) == WIFI_SCAN_FAILED;
 }
-
-inline const char HEAD[] PROGMEM = R"(<!DOCTYPE html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>상태 표시기 설정</title><style>
-:root{color-scheme:light dark;--bg:#f3f4f7;--card:#fff;--line:#d9dde5;--sub:#646b78}@media(prefers-color-scheme:dark){:root{--bg:#0b0e14;--card:#1a1f2a;--line:#323a4a;--sub:#98a2b3}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);font:16px/1.5 system-ui,sans-serif;word-break:keep-all}form,div.c{max-width:440px;margin:0 auto;padding:22px 18px 40px}
-h1{font-size:20px;margin:0 0 6px}h2{font-size:16px;margin:26px 0 4px}p{margin:0 0 8px;color:var(--sub);font-size:14px}label{display:block;margin:12px 0 4px;font-size:14px}
-input,select{font:inherit;width:100%;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:inherit}
-button{font:inherit;font-weight:700;width:100%;margin-top:26px;padding:14px;border:0;border-radius:14px;background:#2d6bff;color:#fff}.e{color:#e5484d;font-weight:700}
-</style>)";
-
-inline String page(const Config &c, const String &options, const char *error) {
-  String h = FPSTR(HEAD);
-  h += F("<form method=post action=/save><h1>상태 표시기 설정</h1><p>여기 넣은 내용은 이 보드에만 저장돼요.</p>");
-  if (*error) h += String("<p class=e>") + error + "</p>";
-  h += F("<h2>Wi-Fi</h2><p>2.4GHz Wi-Fi만 쓸 수 있어요.</p><label for=s>찾은 Wi-Fi</label><select id=s name=ssid>");
-  h += options;
-  h += F("<option value=''>직접 입력</option></select><label for=s2>목록에 없으면 이름을 직접 입력</label><input id=s2 name=ssid2 maxlength=32 autocapitalize=none autocomplete=off>"
-         "<label for=p>비밀번호</label><input id=p name=pass type=password maxlength=63 autocomplete=off");
-  if (c.pass.length()) h += F(" placeholder='비워 두면 저장된 것을 그대로 써요'");
-  h += F("><h2>날씨</h2><label for=c>지역</label><select id=c name=city>");
-  bool found = false;
-  String o;
-  for (unsigned i = 0; i < sizeof CITIES / sizeof *CITIES; i++) {
-    bool on = fabsf(c.lat - CITIES[i].lat) < 0.005f && fabsf(c.lon - CITIES[i].lon) < 0.005f;
-    found |= on;
-    o += "<option value=" + String(i) + (on ? " selected>" : ">") + CITIES[i].name + "</option>";
-  }
-  h += o;
-  h += String("<option value=x") + (!found && !isnan(c.lat) ? " selected" : "") + ">직접 입력</option></select>";
-  h += "<label for=l>직접 입력: 위도, 경도</label><input id=l name=latlon inputmode=text placeholder='예: 37.57, 126.98' value='" +
-       (!found && !isnan(c.lat) ? String(c.lat, 2) + ", " + String(c.lon, 2) : String()) + "'>";
-  h += F("<h2>주가와 작업 진행률</h2><p>중계 서버가 아직 없으면 비워 두세요. 날씨와 기압은 그대로 나와요.</p><label for=f>중계 서버 주소</label>"
-         "<input id=f name=feed maxlength=200 inputmode=url autocapitalize=none autocomplete=off placeholder='http://192.168.0.10:8787/status.json' value='");
-  h += esc(c.feed) + F("'><label for=t>토큰</label><input id=t name=token type=password maxlength=128 autocomplete=off");
-  if (c.token.length()) h += F(" placeholder='비워 두면 저장된 것을 그대로 써요'");
-  h += F("><button>저장하고 시작</button></form></html>");
-  return h;
-}
-
-// 저장하면 재시작하므로 돌아오지 않는다. 이미 설정된 보드는 BOOT를 짧게 누르면 취소하고 재시작한다.
-// show(ssid, pass)는 안내 화면을 그린다.
-template <class Show>
-[[noreturn]] void run(Config c, Show show) {
-  WiFi.disconnect(true);
-  WiFi.mode(WIFI_STA);
-  int n = WiFi.scanNetworks();
-  String options;
-  for (int i = 0; i < n; i++) {
+static void endScan() {
+  int n = failed ? WIFI_SCAN_FAILED : WiFi.scanComplete();
+  if (n == WIFI_SCAN_RUNNING) return;
+  scanning = false;
+  failed = n < 0;
+  if (n >= 0) found.clear();
+  for (int i = 0; i < n && found.size() < 20; i++) {  // 센 것부터 온다
     String s = WiFi.SSID(i);
     bool dup = !s.length();
-    for (int k = 0; k < i && !dup; k++) dup = WiFi.SSID(k) == s;
-    if (!dup) options += "<option value='" + esc(s) + "'" + (s == c.ssid ? " selected>" : ">") + esc(s) + "</option>";
+    for (auto &f : found) dup |= f.name == s;
+    if (!dup) found.push_back({s, WiFi.RSSI(i), WiFi.encryptionType(i) != WIFI_AUTH_OPEN});
   }
   WiFi.scanDelete();
-  char ssid[16], pass[12];
-  snprintf(ssid, sizeof ssid, "Desk-%04X", (unsigned)(ESP.getEfuseMac() >> 32 & 0xFFFF));
-  snprintf(pass, sizeof pass, "%08u", (unsigned)(esp_random() % 100000000));
+  if (!apOn) net::pause(false);
+}
+
+// 연결 상태: off 설정 없음, ok 연결됨, pass 비밀번호가 틀린 듯, none 그 이름이 없음, try 시도 중
+static const char *wifiState() {
+  if (!cfg.ssid.length()) return "off";
+  if (WiFi.status() == WL_CONNECTED) return "ok";
+  switch (net::reason) {
+    case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT: case WIFI_REASON_HANDSHAKE_TIMEOUT: case WIFI_REASON_AUTH_FAIL: return "pass";
+    case WIFI_REASON_NO_AP_FOUND: case 210: case 211: case 212: return "none";
+  }
+  return "try";
+}
+
+static String api(const char *line) {
+  std::lock_guard<std::mutex> g(lock);
+  JsonDocument d;
+  d["ok"] = true;
+  if (!strcmp(line, "info")) {
+    d["fw"] = FW_VERSION;
+    d["ssid"] = cfg.ssid;
+    d["pass"] = cfg.pass.length() > 0;
+    if (!isnan(cfg.lat)) { d["lat"] = cfg.lat; d["lon"] = cfg.lon; }
+    d["feed"] = cfg.feed;
+    d["token"] = cfg.token.length() > 0;
+    d["wifi"] = wifiState();
+    if (WiFi.status() == WL_CONNECTED) d["ip"] = WiFi.localIP().toString();
+  } else if (!strcmp(line, "scan")) startScan();
+  else if (!strcmp(line, "nets")) {
+    d["busy"] = scanning;
+    d["failed"] = failed;
+    JsonArray a = d["nets"].to<JsonArray>();
+    for (auto &f : found) { JsonArray r = a.add<JsonArray>(); r.add(f.name); r.add(f.rssi); r.add(f.locked); }
+  } else if (!strncmp(line, "save ", 5)) {
+    Config c = cfg;
+    if (const char *e = applySettings(line + 5, c)) { d["ok"] = false; d["err"] = e; }
+    else {
+      c.tzKnown = false;  // 지역이 바뀌었을 수 있다
+      c.save();
+      cfg = c;
+      net::reason = 0;
+      saved = true;
+    }
+  } else if (!strcmp(line, "loader")) loader = true;
+  else { d["ok"] = false; d["err"] = "what"; }
+  String s;
+  serializeJson(d, s);
+  return s;
+}
+
+// usblink의 일꾼 태스크가 계속 부른다
+static void tick() {
+  if (loader) usblink::toLoader();
+  std::lock_guard<std::mutex> g(lock);
+  if (scanning) endScan();
+}
+
+// 새로 저장된 설정이 있으면 가져온다
+static bool take(Config &c) {
+  std::lock_guard<std::mutex> g(lock);
+  if (!saved) return false;
+  saved = false;
+  c = cfg;
+  return true;
+}
+
+/* ---- 웹 서버 ---- */
+// 어느 쪽 네트워크로 들어왔는지. 보낸 쪽도 같은 네트워크여야 한다(집 Wi-Fi에서 우리 주소로 보내는 것을 막는다)
+static const char *side(httpd_req_t *r) {
+  sockaddr_in6 a, b;
+  socklen_t n = sizeof a, m = sizeof b;
+  int fd = httpd_req_to_sockfd(r);
+  if (getsockname(fd, (sockaddr *)&a, &n) || getpeername(fd, (sockaddr *)&b, &m)) return nullptr;
+  auto v4 = [](sockaddr_in6 &s) { return s.sin6_family == AF_INET ? (const uint8_t *)&((sockaddr_in *)&s)->sin_addr : (const uint8_t *)&s.sin6_addr + 12; };
+  const uint8_t *me = v4(a), *you = v4(b);
+  if (!memcmp(me, usbnet::ME, 4) && !memcmp(you, me, 3)) return "192.168.7.1";
+  if (!memcmp(me, usbnet::AP, 4) && !memcmp(you, me, 3)) return "192.168.4.1";
+  return nullptr;
+}
+static bool hostIs(httpd_req_t *r, const char *ip) {
+  char h[40] = "";
+  httpd_req_get_hdr_value_str(r, "Host", h, sizeof h);
+  if (char *c = strchr(h, ':')) *c = 0;
+  return !strcmp(h, ip);
+}
+static esp_err_t refuse(httpd_req_t *r) { return httpd_resp_send_err(r, HTTPD_403_FORBIDDEN, ""); }
+
+static esp_err_t onGet(httpd_req_t *r) {
+  const char *ip = side(r);
+  if (!ip) return refuse(r);
+  httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+  if (!hostIs(r, ip) || (strcmp(r->uri, "/") && strncmp(r->uri, "/?", 2))) {  // 폰의 인터넷 확인 요청이 여기로 온다. 돌려보내면 로그인 알림이 뜬다
+    String to = String("http://") + ip + "/";
+    httpd_resp_set_status(r, "302 Found");
+    httpd_resp_set_hdr(r, "Location", to.c_str());
+    return httpd_resp_send(r, "", 0);
+  }
+  httpd_resp_set_type(r, "text/html; charset=utf-8");
+  httpd_resp_set_hdr(r, "Content-Encoding", "gzip");
+  return httpd_resp_send(r, (const char *)WEB_PAGE, sizeof WEB_PAGE);
+}
+// X-Desk 머리말은 다른 사이트의 페이지가 붙일 수 없다(브라우저가 먼저 허락을 묻는데 답하지 않는다)
+static esp_err_t onApi(httpd_req_t *r) {
+  char x[4] = "", line[usblink::LINE];
+  const char *ip = side(r);
+  if (!ip || !hostIs(r, ip) || httpd_req_get_hdr_value_str(r, "X-Desk", x, sizeof x) != ESP_OK || r->content_len >= sizeof line) return refuse(r);
+  size_t got = 0;
+  while (got < r->content_len) {
+    int n = httpd_req_recv(r, line + got, r->content_len - got);
+    if (n <= 0) return ESP_FAIL;
+    got += n;
+  }
+  line[got] = 0;
+  String a = strcmp(line, "loader") ? api(line) : String("{\"ok\":false}");
+  httpd_resp_set_type(r, "application/json");
+  httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+  return httpd_resp_send(r, a.c_str(), a.length());
+}
+
+static void begin(const Config &c) {
+  cfg = c;
+  usblink::begin(api, tick);
+  httpd_config_t h = HTTPD_DEFAULT_CONFIG();
+  h.uri_match_fn = httpd_uri_match_wildcard;
+  h.lru_purge_enable = true;
+  h.max_open_sockets = 5;
+  h.stack_size = 8192;
+  h.task_priority = 3;
+  httpd_handle_t s = nullptr;
+  if (httpd_start(&s, &h) != ESP_OK) return console.println("web server failed"), void();
+  httpd_uri_t api = {}, get = {};
+  api.uri = "/api"; api.method = HTTP_POST; api.handler = onApi;
+  get.uri = "/*"; get.method = HTTP_GET; get.handler = onGet;
+  httpd_register_uri_handler(s, &api);
+  httpd_register_uri_handler(s, &get);
+}
+
+/* ---- 보드가 여는 Wi-Fi: USB로 연결하지 않을 때 쓰는 길 ---- */
+static void openAp(char ssid[16], char pass[12]) {
+  { std::lock_guard<std::mutex> g(lock); startScan(); }
+  for (uint32_t t = millis(); scanning && millis() - t < 10000;) delay(50);
+  snprintf(ssid, 16, "Desk-%04X", (unsigned)(ESP.getEfuseMac() >> 32 & 0xFFFF));
+  snprintf(pass, 12, "%08u", (unsigned)(esp_random() % 100000000));  // 켤 때마다 새로 만든다
+  std::lock_guard<std::mutex> g(lock);
+  net::pause(true);
+  apOn = true;
   WiFi.mode(WIFI_AP);
   WiFi.softAP(ssid, pass, 1, 0, 2);
-  delay(100);
-  static DNSServer dns;
-  static WebServer web(80);
-  dns.start(53, "*", WiFi.softAPIP());
-  web.on("/", HTTP_GET, [&] { web.send(200, "text/html; charset=utf-8", page(c, options, "")); });
-  web.on("/save", HTTP_POST, [&] {
-    Config d = c;
-    String s = web.arg("ssid2").length() ? web.arg("ssid2") : web.arg("ssid");
-    const char *err = "";
-    if (!s.length()) err = "Wi-Fi 이름을 골라 주세요.";
-    if (web.arg("pass").length()) d.pass = web.arg("pass");
-    else if (s != c.ssid) d.pass = "";  // 비밀번호 없는 Wi-Fi
-    d.ssid = s;
-    String city = web.arg("city");
-    if (city == "x") {
-      float la, lo;
-      if (sscanf(web.arg("latlon").c_str(), "%f , %f", &la, &lo) == 2 && fabsf(la) <= 90 && fabsf(lo) <= 180) { d.lat = la; d.lon = lo; }
-      else err = "위도와 경도를 '37.57, 126.98'처럼 적어 주세요.";
-    } else {
-      unsigned i = city.toInt();
-      if (i < sizeof CITIES / sizeof *CITIES) { d.lat = CITIES[i].lat; d.lon = CITIES[i].lon; }
-    }
-    d.feed = web.arg("feed");
-    d.feed.trim();
-    if (d.feed.length() && !d.feed.startsWith("http://") && !d.feed.startsWith("https://")) err = "중계 서버 주소는 http:// 나 https:// 로 시작해야 해요.";
-    if (web.arg("token").length()) d.token = web.arg("token");
-    if (*err) return web.send(200, "text/html; charset=utf-8", page(d, options, err));
-    d.save();
-    web.send(200, "text/html; charset=utf-8", String(FPSTR(HEAD)) + "<div class=c><h1>저장했어요</h1><p>보드가 다시 켜지며 Wi-Fi에 연결해요. 이 창은 닫아도 돼요.</p></div></html>");
-    delay(800);
-    ESP.restart();
-  });
-  web.onNotFound([&] {  // 폰의 인터넷 확인 요청이 여기로 와서 설정 화면이 저절로 뜬다
-    web.sendHeader("Location", "http://" + WiFi.softAPIP().toString() + "/");
-    web.send(302, "text/plain", "");
-  });
-  web.begin();
-  show(ssid, pass);
-  Serial.printf("setup wifi %s\n", ssid);
-  while (board::pressed()) delay(10);
-  for (;;) {
-    dns.processNextRequest();
-    web.handleClient();
-    if (c.ssid.length() && board::pressed()) {
-      delay(40);
-      if (board::pressed()) ESP.restart();
-    }
-    delay(2);
-  }
+  console.printf("setup wifi %s\n", ssid);
+}
+static void closeAp() {
+  delay(800);  // 저장 결과가 폰에 닿을 시간
+  std::lock_guard<std::mutex> g(lock);
+  apOn = false;
+  WiFi.softAPdisconnect(true);
 }
 }  // namespace portal

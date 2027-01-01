@@ -50,3 +50,35 @@ inline bool parseWeather(const char *body, Model &m, long &utcOffset) {
   m.weatherAge = 0;
   return true;
 }
+
+// 설정 화면이 보낸 JSON을 설정 c에 넣는다. 없는 항목은 그대로 둔다. 잘못됐으면 까닭을 돌려주고 c는 버려야 한다.
+template <class C> const char *applySettings(const char *json, C &c) {
+  JsonDocument d;
+  if (deserializeJson(d, json)) return "json";
+  if (const char *s = d["ssid"]) {
+    if (!*s || strlen(s) > 32) return "ssid";
+    if (strcmp(s, c.ssid.c_str())) c.pass = "";  // 다른 Wi-Fi로 바꾸면 옛 비밀번호는 쓰지 않는다
+    c.ssid = s;
+  }
+  if (const char *s = d["pass"]) {
+    if (strlen(s) > 63 || (*s && strlen(s) < 8)) return "pass";
+    c.pass = s;
+  }
+  if (!c.ssid.length()) return "ssid";
+  if (!d["lat"].isNull()) {
+    if (!d["lat"].is<float>() || !d["lon"].is<float>()) return "place";
+    float la = d["lat"], lo = d["lon"];
+    if (!(fabsf(la) <= 90 && fabsf(lo) <= 180)) return "place";
+    c.lat = la;
+    c.lon = lo;
+  }
+  if (const char *s = d["feed"]) {
+    if (strlen(s) > 200 || (*s && strncmp(s, "http://", 7) && strncmp(s, "https://", 8))) return "feed";
+    c.feed = s;
+  }
+  if (const char *s = d["token"]) {
+    if (strlen(s) > 128) return "token";
+    c.token = s;
+  }
+  return nullptr;
+}

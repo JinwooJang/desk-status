@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>상태 표시기 설정</title>
+<style>
+:root{color-scheme:light dark;--bg:#f3f4f7;--card:#fff;--text:#101217;--sub:#646b78;--faint:#a7adb8;--line:#dfe2e8;--soft:#f0f2f5;--c0:#2d6bff;--ok:#10a55a;--bad:#e5484d}
+@media(prefers-color-scheme:dark){:root{--bg:#0b0c0f;--card:#17191e;--text:#f2f3f5;--sub:#99a0ad;--faint:#5c636f;--line:#282c34;--soft:#20232a;--c0:#5a8dff;--ok:#2fc46e;--bad:#ff6b6e}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif;word-break:keep-all}
+main{max-width:440px;margin:0 auto;padding:22px 16px 40px}h1{font-size:19px;margin:0 0 14px}
+.card{background:var(--card);border-radius:24px;padding:18px 18px 22px}
+button{font:inherit;border:0;cursor:pointer;color:inherit;background:none}
+</style>
+</head>
+<body><main><h1>상태 표시기 설정</h1><div class="card" id="c">보드에서 읽는 중</div></main>
+<script type="module">
+/*SETUP*/
+const ask = async line => { const r = await fetch('/api', {method: 'POST', headers: {'X-Desk': '1'}, body: line}); if (!r.ok) throw new Error('http ' + r.status); return r.json(); };
+setup(document.getElementById('c'), ask).catch(() => { document.getElementById('c').textContent = '보드가 대답하지 않아요. 이 창을 닫고 다시 열어 주세요'; });
+</script>
+</body>
+</html>

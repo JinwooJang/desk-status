@@ -5,16 +5,18 @@
 #include <WiFi.h>
 #include <mutex>
 #include "config.h"
+#include "usblink.h"
 #include "parse.h"
 
 namespace net {
 constexpr uint32_t FEED_MS = 30000, WEATHER_MS = 15 * 60000, RETRY_MS = 60000;
 inline std::mutex lock;
 inline Model shared;
-inline uint32_t feedAt = 0, weatherAt = 0, stockAgeThen = NEVER, upSince = 0;
+inline uint32_t feedAt = 0, weatherAt = 0, stockAgeThen = NEVER, since = 0;
 inline bool haveFeed = false, haveWeather = false, everUp = false;
-inline volatile bool refresh = false;
-inline Config cfg;
+inline volatile bool refresh = false, paused = false, changed = false;
+inline volatile uint8_t reason = 0;  // 마지막으로 연결이 안 된 까닭(WIFI_REASON_*)
+inline Config cfg, pending;
 
 // HTTP 상태 코드, 연결 실패는 음수
 inline int get(const String &url, const String &token, String &body) {
@@ -50,7 +52,7 @@ inline void feed() {
     feedAt = millis();
     stockAgeThen = shared.stockAge;
   }
-  Serial.printf("feed %d, stocks %d, tasks %d\n", code, shared.nStocks, shared.nTasks);
+  console.printf("feed %d, stocks %d, tasks %d\n", code, shared.nStocks, shared.nTasks);
 }
 
 inline bool weather() {
@@ -64,7 +66,7 @@ inline bool weather() {
     std::lock_guard<std::mutex> g(lock);
     if (code == 200 && parseWeather(body.c_str(), shared, tz)) { ok = haveWeather = true; weatherAt = millis(); }
   }
-  Serial.printf("weather %d %s\n", code, ok ? "ok" : "failed");
+  console.printf("weather %d %s\n", code, ok ? "ok" : "failed");
   if (ok && (!cfg.tzKnown || cfg.tz != tz)) {
     cfg.tz = tz;
     cfg.tzKnown = true;
@@ -74,9 +76,43 @@ inline bool weather() {
   return ok;
 }
 
+inline void connect() {
+  WiFi.setHostname("desk-status");
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.disconnect();
+  WiFi.begin(cfg.ssid.c_str(), cfg.pass.c_str());
+}
+
+// 주변 Wi-Fi를 찾거나 보드의 Wi-Fi를 여는 동안 연결 시도를 멈춘다. 이미 연결돼 있으면 부르지 않는다
+inline void pause(bool on) {
+  if (paused == on) return;
+  paused = on;
+  if (on) {
+    WiFi.setAutoReconnect(false);
+    WiFi.disconnect();
+    delay(100);
+  } else if (since) connect();
+}
+
 inline void task(void *) {
   uint32_t nextFeed = 0, nextWeather = 0;
   for (;;) {
+    if (changed) {
+      {
+        std::lock_guard<std::mutex> g(lock);
+        changed = false;
+        cfg = pending;
+        shared = Model();
+        shared.feedSet = cfg.feed.length() > 0;
+        haveFeed = haveWeather = everUp = paused = false;
+        since = millis() | 1;
+      }
+      reason = 0;
+      connect();
+      configTime(cfg.tz, 0, "pool.ntp.org", "time.google.com");
+      nextFeed = nextWeather = millis();
+    }
     bool up = WiFi.status() == WL_CONNECTED;
     if (up) everUp = true;
     uint32_t now = millis();
@@ -90,14 +126,17 @@ inline void task(void *) {
   }
 }
 
-inline void begin(const Config &c) {
-  cfg = c;
-  shared.feedSet = c.feed.length() > 0;
-  WiFi.mode(WIFI_STA);
-  WiFi.setHostname("desk-status");
-  WiFi.setAutoReconnect(true);
-  WiFi.begin(c.ssid.c_str(), c.pass.c_str());
-  configTime(c.tz, 0, "pool.ntp.org", "time.google.com");
+// 새 설정으로 연결한다. 다시 켜지 않아도 된다
+inline void apply(const Config &c) {
+  {
+    std::lock_guard<std::mutex> g(lock);
+    pending = c;
+    changed = true;
+  }
+  static bool started = false;
+  if (started) return;
+  started = true;
+  WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t i) { if (!paused) reason = i.wifi_sta_disconnected.reason; }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
   xTaskCreatePinnedToCore(task, "net", 12288, nullptr, 1, nullptr, 0);
 }
 
@@ -112,7 +151,7 @@ inline Model snapshot() {
     m.weatherAge = haveWeather ? (now - weatherAt) / 1000 : NEVER;
   }
   m.wifi = WiFi.status() == WL_CONNECTED;
-  m.wifiFailed = !everUp && now > 45000;
+  m.wifiFailed = !everUp && since && now - since > 45000;
   struct tm t;
   if (cfg.tzKnown && getLocalTime(&t, 0)) { m.hour = t.tm_hour; m.minute = t.tm_min; }
   return m;

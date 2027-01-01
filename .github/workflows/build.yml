@@ -10,7 +10,7 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 env:
-  FQBN: esp32:esp32:adafruit_feather_esp32s3_tft:PartitionScheme=huge_app,USBMode=hwcdc,CDCOnBoot=cdc,PSRAM=enabled
+  FQBN: esp32:esp32:adafruit_feather_esp32s3_tft:PartitionScheme=huge_app,USBMode=default,CDCOnBoot=default,PSRAM=enabled
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -21,6 +21,8 @@ jobs:
       - uses: arduino/setup-arduino-cli@v2
       - name: 글꼴 만들기
         run: pip install -q pillow==11.3.0 && python tools/make_fonts.py
+      - name: 설정 페이지 만들기
+        run: python tools/make_web.py
       - name: 도구와 라이브러리
         run: |
           arduino-cli config init --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
