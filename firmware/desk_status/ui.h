@@ -75,8 +75,7 @@ inline bool feedMissing(Canvas &g, const Model &m) {
   if (m.feedAge != NEVER) return false;
   char b[80];
   if (m.wifiFailed) message(g, "Wi-Fi에 연결하지 못했어요", "비밀번호를 확인해 주세요", "BOOT 5초 = Wi-Fi 설정", 74);
-  else if (!m.feedSet) message(g, "중계 서버가 없어요", "BOOT를 5초 눌러", "Wi-Fi 설정에서 주소를 넣어 주세요", 74);
-  else if (m.feedError == 401 || m.feedError == 403) message(g, "토큰이 맞지 않아요", "BOOT를 5초 눌러", "Wi-Fi 설정에서 다시 넣어 주세요", 74);
+  else if (m.feedError == 401 || m.feedError == 403) message(g, "토큰이 맞지 않아요", "설정에서 중계 서버의 토큰을", "다시 넣어 주세요", 74);
   else if (m.feedError) { snprintf(b, sizeof b, "주소와 서버를 확인해 주세요 (%d)", m.feedError); message(g, "중계 서버에 닿지 않아요", b, "", 74); }
   else message(g, "불러오는 중", m.wifi ? "중계 서버 응답을 기다려요" : "Wi-Fi 연결을 기다려요", "", 74);
   return true;
@@ -225,6 +224,14 @@ inline void weather(Canvas &g, const Model &m) {  // 가로는 좌우로, 세로
   }
   if (wide) pressureCard(g, m, 136, 26, 98, 103);
   else pressureCard(g, m, 6, 156, 123, 78);
+}
+
+enum Screen { STOCKS, TASKS, WEATHER };
+// 중계 서버를 넣지 않은 보드는 주가와 진행률이 없으니 어느 자세든 날씨만 보여 준다
+inline void draw(Canvas &g, const Model &m, Screen s, int page) {
+  if (!m.feedSet || s == WEATHER) weather(g, m);
+  else if (s == STOCKS) stocks(g, m, page);
+  else tasks(g, m, page);
 }
 
 // 방향 맞추기: step 0은 세우기, 1은 눕히기. pct만큼 가만히 있었다

@@ -135,6 +135,7 @@ inline void apply(const Config &c) {
     std::lock_guard<std::mutex> g(lock);
     pending = c;
     changed = true;
+    shared.feedSet = c.feed.length() > 0;
     first = !started;
     started = true;
   }

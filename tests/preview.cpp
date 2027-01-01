@@ -159,11 +159,19 @@ int main(int argc, char **argv) {
   auto land = [&] { g.setBuffer(frame, 240, 135, 16); };
   auto port = [&] { g.setBuffer(frame, 135, 240, 16); };
   land();
-  ui::check(g, true, 0x6B, true, 0x77, 2048, "v0.2.0"); save(g, "01-check");
+  ui::check(g, true, 0x6B, true, 0x77, 2048, "v0.2.1"); save(g, "01-check");
   ui::calibrate(g, 0, true, 60); save(g, "02-cal-stand"); ui::calibrate(g, 1, false, 0); save(g, "03-cal-lie");
   ui::setup(g, "Desk-3F2A", "48213907", false); save(g, "04-setup");
   ui::setup(g, "Desk-3F2A", "48213907", true); save(g, "04-setup-usb");
-  ui::stocks(g, m, 0); save(g, "05-nofeed");
+  {  // 중계 서버가 없으면 세 화면이 모두 날씨와 똑같다
+    Model n = m;
+    n.hasWeather = true; n.temp = 24; n.tmax = 27; n.tmin = 18; n.hpa = 1014; n.weatherAge = 60;
+    static uint16_t want[240 * 135];
+    ui::weather(g, n); memcpy(want, frame, sizeof want); save(g, "05-nofeed");
+    for (ui::Screen s : {ui::STOCKS, ui::TASKS, ui::WEATHER}) { ui::clear(g); ui::draw(g, n, s, 0); CHECK(!memcmp(want, frame, sizeof want)); }
+    n.feedSet = true;
+    ui::draw(g, n, ui::STOCKS, 0); CHECK(memcmp(want, frame, sizeof want));
+  }
   m.feedSet = true; m.feedError = -1; ui::stocks(g, m, 0); save(g, "05b-noserver"); m.feedError = 0;
   m.wifiFailed = true; ui::tasks(g, m, 0); save(g, "05c-wififail"); m.wifiFailed = false;
   parseFeed(R"({"v":1,"stocks_age":20,"stocks":[

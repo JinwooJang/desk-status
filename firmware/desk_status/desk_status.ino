@@ -1,4 +1,5 @@
 // 책상용 상태 표시기: 보드를 돌려 세우면 화면이 바뀐다.
+//   중계 서버를 넣지 않았으면 어느 자세든 날씨
 //   세움 = 주가, 화면을 위로 눕힘 = 날씨와 기압, 세워서 뒤집음 = 작업 진행률 (케이스 없이 세로로 들면 날씨의 세로 화면)
 // BOOT 짧게: 다음 쪽 · 2초: 방향 맞추기 · 5초: Wi-Fi 설정
 #include <LovyanGFX.hpp>
@@ -108,8 +109,7 @@ void setup() {
   else setupWifi();
 }
 
-enum Screen { STOCKS, TASKS, WEATHER };
-static const Screen BY_POSE[POSE_COUNT] = {STOCKS, WEATHER, TASKS, WEATHER, WEATHER};
+static const ui::Screen BY_POSE[POSE_COUNT] = {ui::STOCKS, ui::WEATHER, ui::TASKS, ui::WEATHER, ui::WEATHER};
 
 static void led(const Model &m) {
   static uint32_t last = 0xFFFFFFFF;
@@ -126,7 +126,7 @@ static void led(const Model &m) {
 
 void loop() {
   static int rotation = 1, page = 0, holding = 0;
-  static Screen screen = STOCKS;
+  static ui::Screen screen = ui::STOCKS;
   static Pose pose = POSE_UNKNOWN;
   static uint32_t downAt = 0, drawnAt = 0, pageAt = 0, baroAt = 0;
   static bool down = false, dirty = true;
@@ -171,7 +171,7 @@ void loop() {
       pageAt = now = millis();
     } else if (now - downAt > 30) {
       if (orient.valid) { page++; net::refresh = true; }
-      else { screen = (Screen)((screen + 1) % 3); page = 0; }  // 방향을 모르면 버튼으로 넘긴다
+      else { screen = (ui::Screen)((screen + 1) % 3); page = 0; }  // 방향을 모르면 버튼으로 넘긴다
       pageAt = now;
     }
     holding = 0;
@@ -187,9 +187,7 @@ void loop() {
     if (trend.ready() && !isnan(hpa)) m.hpaDelta3h = trend.delta(hpa);
     setRotation(rotation);
     if (holding) ui::hold(canvas, holding);
-    else if (screen == STOCKS) ui::stocks(canvas, m, page);
-    else if (screen == TASKS) ui::tasks(canvas, m, page);
-    else ui::weather(canvas, m);
+    else ui::draw(canvas, m, screen, page);
     show();
     led(m);
   }
