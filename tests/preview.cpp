@@ -8,6 +8,7 @@
 #include "../firmware/desk_status/orient.h"
 #include "../firmware/desk_status/parse.h"
 #include "../firmware/desk_status/sensor_math.h"
+#include "../firmware/desk_status/usbnet.h"
 
 static std::string out;
 static void save(LGFX_Sprite &g, const char *name) {
@@ -17,6 +18,75 @@ static void save(LGFX_Sprite &g, const char *name) {
   fclose(f);
 }
 #define CHECK(x) do { if (!(x)) { printf("FAIL %d: %s\n", __LINE__, #x); return 1; } } while (0)
+
+// 인터넷 체크섬을 처음부터 다시 센다(맞으면 0)
+static uint16_t sum(const uint8_t *p, int n, uint32_t s = 0) {
+  for (int i = 0; i < n; i += 2) s += p[i] << 8 | (i + 1 < n ? p[i + 1] : 0);
+  while (s >> 16) s = (s & 0xFFFF) + (s >> 16);
+  return ~s;
+}
+static uint16_t tcpSum(const uint8_t *f, int len) { return sum(f + 34, len - 34, (uint16_t)~sum(f + 26, 8) + 6 + (len - 34)); }
+
+static int usb() {
+  using namespace usbnet;
+  // DHCP: 안드로이드에는 게이트웨이·DNS·로그인 주소까지, PC에는 주소만
+  uint8_t in[300] = {1, 1, 6, 0, 9, 8, 7, 6}, out[DHCP_MAX];
+  const uint8_t magic[4] = {0x63, 0x82, 0x53, 0x63};
+  memcpy(in + 236, magic, 4);
+  auto opt = [&](int code) -> const uint8_t * { for (int i = 240; out[i] != 255; i += out[i + 1] + 2) if (out[i] == code) return out + i + 1; return nullptr; };
+  bool android;
+  const uint8_t phone[] = {53, 1, 1, 60, 15, 'a', 'n', 'd', 'r', 'o', 'i', 'd', '-', 'd', 'h', 'c', 'p', '-', '1', '7', 255};
+  memcpy(in + 240, phone, sizeof phone);
+  CHECK(dhcpReply(in, 300, out, android) >= 300 && android && opt(53)[1] == 2 && !memcmp(out + 16, PEER, 4) && !memcmp(out + 4, in + 4, 4));
+  CHECK(!memcmp(opt(3) + 1, ME, 4) && !memcmp(opt(6) + 1, ME, 4) && opt(114)[0] == strlen(URL) && !memcmp(opt(114) + 1, URL, strlen(URL)));
+  const uint8_t pc[] = {53, 1, 3, 50, 4, 192, 168, 7, 2, 60, 8, 'M', 'S', 'F', 'T', ' ', '5', '.', '0', 255};
+  memcpy(in + 240, pc, sizeof pc);
+  CHECK(dhcpReply(in, 300, out, android) && !android && opt(53)[1] == 5 && !opt(3) && !opt(6) && !opt(114));
+  in[240 + 8] = 99;  // 다른 네트워크에서 쓰던 주소
+  CHECK(dhcpReply(in, 300, out, android) && opt(53)[1] == 6);
+  in[240 + 2] = 7;
+  CHECK(!dhcpReply(in, 300, out, android) && !dhcpReply(in, 100, out, android));
+  // DNS: A는 확인용 주소, AAAA는 없음
+  uint8_t q[64] = {0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 'a', 2, 'k', 'r', 0, 0, 1, 0, 1};
+  int n = dnsReply(q, 22, PROBE);
+  CHECK(n == 38 && q[2] & 0x80 && q[7] == 1 && !memcmp(q + 34, PROBE, 4));
+  uint8_t v6[64] = {0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 'a', 0, 0, 28, 0, 1};
+  CHECK(dnsReply(v6, 19, PROBE) == 19 && v6[7] == 0);
+  CHECK(!dnsReply(q, 38, PROBE) && !dnsReply(v6, 15, PROBE));
+  // 확인용 주소로 온 연결이 우리 주소로 들어오고, 답은 확인용 주소에서 나간 것처럼 보인다. 체크섬은 매번 맞다
+  Nat nat;
+  uint8_t f[61] = {};
+  auto make = [&](const uint8_t *from, const uint8_t *to, int sp, int dp, int flags) {
+    memset(f, 0, sizeof f);
+    f[12] = 8; f[14] = 0x45; f[17] = sizeof f - 14; f[20] = 0x40; f[22] = 64; f[23] = 6;
+    memcpy(f + 26, from, 4); memcpy(f + 30, to, 4);
+    f[34] = sp >> 8; f[35] = sp; f[36] = dp >> 8; f[37] = dp; f[46] = 0x50; f[47] = flags; memcpy(f + 54, "GET / x", 7);
+    uint16_t c = sum(f + 14, 20); f[24] = c >> 8; f[25] = c;
+    c = tcpSum(f, sizeof f); f[50] = c >> 8; f[51] = c;
+  };
+  auto good = [&] { return !sum(f + 14, 20) && !tcpSum(f, sizeof f); };
+  for (int sp = 40000; sp < 40050; sp++) {
+    make(PEER, PROBE, sp, 80, 2);
+    CHECK(good());
+    nat.in(f, sizeof f);
+    CHECK(good() && !memcmp(f + 30, ME, 4));
+    make(ME, PEER, 80, sp, 0x12);
+    nat.out(f, sizeof f);
+    CHECK(good() && !memcmp(f + 26, PROBE, 4));
+  }
+  make(PEER, ME, 50000, 80, 2);
+  nat.in(f, sizeof f);
+  make(ME, PEER, 80, 50000, 0x12);
+  nat.out(f, sizeof f);
+  CHECK(good() && !memcmp(f + 26, ME, 4));
+  // 설정 명령
+  struct { std::string ssid = "집", pass = "12345678", feed, token = "t"; float lat = 1, lon = 2; } c;
+  CHECK(!applySettings("{\"ssid\":\"집\",\"lat\":25.2,\"lon\":55.27,\"feed\":\"\"}", c) && c.pass == "12345678" && c.token == "t" && c.lon > 55);
+  CHECK(!applySettings("{\"ssid\":\"카페\"}", c) && c.pass == "");
+  CHECK(!applySettings("{\"ssid\":\"집\",\"pass\":\"abcdefgh\",\"feed\":\"http://a\",\"token\":\"x\"}", c) && c.pass == "abcdefgh" && c.token == "x");
+  CHECK(!strcmp(applySettings("{\"pass\":\"short\"}", c), "pass") && !strcmp(applySettings("{\"lat\":91,\"lon\":0}", c), "place") && !strcmp(applySettings("{\"feed\":\"ftp://a\"}", c), "feed") && applySettings("x", c));
+  return 0;
+}
 
 static int logic() {
   // 센서가 어떻게 붙어 있든(축 순서, 부호) 케이스의 세 자세와 세로 자세를 맞게 알아본다.
@@ -81,7 +151,7 @@ static int logic() {
 
 int main(int argc, char **argv) {
   out = argc > 1 ? argv[1] : ".";
-  if (logic()) return 1;
+  if (logic() || usb()) return 1;
   if (!loadFonts()) { puts("FAIL fonts"); return 1; }
   LGFX_Sprite g; g.setColorDepth(16);
   Model m; m.wifi = true; m.hour = 14; m.minute = 5;
@@ -89,9 +159,10 @@ int main(int argc, char **argv) {
   auto land = [&] { g.setBuffer(frame, 240, 135, 16); };
   auto port = [&] { g.setBuffer(frame, 135, 240, 16); };
   land();
-  ui::check(g, true, 0x6B, true, 0x77, 2048, "v0.1.0"); save(g, "01-check");
+  ui::check(g, true, 0x6B, true, 0x77, 2048, "v0.2.0"); save(g, "01-check");
   ui::calibrate(g, 0, true, 60); save(g, "02-cal-stand"); ui::calibrate(g, 1, false, 0); save(g, "03-cal-lie");
-  ui::setup(g, "Desk-3F2A", "48213907"); save(g, "04-setup");
+  ui::setup(g, "Desk-3F2A", "48213907", false); save(g, "04-setup");
+  ui::setup(g, "Desk-3F2A", "48213907", true); save(g, "04-setup-usb");
   ui::stocks(g, m, 0); save(g, "05-nofeed");
   m.feedSet = true; m.feedError = -1; ui::stocks(g, m, 0); save(g, "05b-noserver"); m.feedError = 0;
   m.wifiFailed = true; ui::tasks(g, m, 0); save(g, "05c-wififail"); m.wifiFailed = false;

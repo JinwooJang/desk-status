@@ -44,6 +44,7 @@ def main(fw, app0, out):
     data = image(boot, parts, pathlib.Path(app0).read_bytes(), app)
     shutil.rmtree(out, ignore_errors=True)
     shutil.copytree(ROOT / "site", out)
+    shutil.copy(ROOT / "web/setup.js", out)
     name = f"desk-status-{ver}.bin"
     (out / name).write_bytes(data)
     (out / ".nojekyll").touch()

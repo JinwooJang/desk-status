@@ -57,7 +57,7 @@ static void calibrate() {
       }
       delay(40);
     }
-    Serial.printf("calibrate %d: %.2f %.2f %.2f\n", step, x, y, z);
+    console.printf("calibrate %d: %.2f %.2f %.2f\n", step, x, y, z);
     if (!step) { sx = x; sy = y; step = 1; }
     else { step = orient.calibrate(sx, sy, x, y, z) ? 2 : 0; if (step == 2) Config::saveOrient(orient); }
   }
@@ -67,34 +67,45 @@ static void calibrate() {
   delay(1000);
 }
 
+// 보드의 Wi-Fi를 열고 설정을 기다린다. USB로 꽂은 폰이나 컴퓨터에서 넣어도 된다
 static void setupWifi() {
+  char ssid[16], pass[12];
+  int drawn = -1;
   setRotation(1);
   ui::clear(canvas);
   ui::message(canvas, "Wi-Fi를 찾는 중");
   show();
-  portal::run(config, [](const char *ssid, const char *pass) { ui::setup(canvas, ssid, pass); show(); });
+  portal::openAp(ssid, pass);
+  while (!portal::take(config)) {
+    int phone = usblink::phone();
+    if (phone != drawn) { drawn = phone; ui::setup(canvas, ssid, pass, phone); show(); }
+    if (config.ssid.length() && board::pressed()) { waitRelease(); break; }  // 그만두기
+    delay(30);
+  }
+  portal::closeAp();
+  net::apply(config);
 }
 
 void setup() {
-  Serial.begin(115200);
-  Serial.setTxTimeoutMs(0);  // USB로 읽는 쪽이 없어도 멈추지 않게
+  config.load();
+  portal::begin(config);
   board::begin();
   lcd.init();
   lcd.fillScreen(0);
   setRotation(1);
   bool fonts = loadFonts();
   bool imuOk = imu.begin(), baroOk = baro.begin();
-  config.load();
   ui::check(canvas, imuOk, imu.addr, baroOk, baro.addr, ESP.getPsramSize() / 1024, FW_VERSION);
   show();
   board::backlight(200);
-  Serial.printf("desk-status %s, fonts %d, imu 0x%02X, bmp280 0x%02X, psram %u, flash %u\n", FW_VERSION, fonts, imu.addr, baro.addr,
+  console.printf("desk-status %s, fonts %d, imu 0x%02X, bmp280 0x%02X, psram %u, flash %u\n", FW_VERSION, fonts, imu.addr, baro.addr,
                 (unsigned)ESP.getPsramSize(), (unsigned)ESP.getFlashChipSize());
   for (uint32_t t = millis(); millis() - t < 4000 && !board::pressed();) delay(20);
   waitRelease();
   if (imuOk && !Config::loadOrient(orient)) calibrate();
-  if (!config.ssid.length()) setupWifi();
-  net::begin(config);
+  if (portal::take(config)) return;  // 그사이 USB로 설정했다
+  if (config.ssid.length()) net::apply(config);
+  else setupWifi();
 }
 
 enum Screen { STOCKS, TASKS, WEATHER };
@@ -121,11 +132,13 @@ void loop() {
   static bool down = false, dirty = true;
   uint32_t now = millis();
 
+  if (portal::take(config)) dirty = true;
+
   float x, y, z;
   if (imu.read(x, y, z)) {
     Pose p = orient.update(x, y, z, now);
     if (p != POSE_UNKNOWN && p != pose) {
-      Serial.printf("pose %d: %.2f %.2f %.2f\n", p, x, y, z);
+      console.printf("pose %d: %.2f %.2f %.2f\n", p, x, y, z);
       pose = p;
       screen = BY_POSE[p];
       rotation = orient.rotation(p);

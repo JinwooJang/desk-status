@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<title>상태 표시기 펌웨어 설치</title>
+<title>상태 표시기 설치와 설정</title>
 <style>
 :root{--bg:#f3f4f7;--card:#fff;--text:#101217;--sub:#646b78;--faint:#a7adb8;--line:#e6e8ed;--soft:#f0f2f5;--edge:rgba(16,18,23,.06);--c0:#2d6bff;--f0:#2d6bff;--ok:#10a55a;--bad:#e5484d;--shadow:0 1px 2px rgba(16,18,23,.04),0 6px 20px rgba(16,18,23,.05)}
 @media(prefers-color-scheme:dark){:root{--bg:#0b0c0f;--card:#17191e;--text:#f2f3f5;--sub:#99a0ad;--faint:#5c636f;--line:#282c34;--soft:#20232a;--edge:rgba(255,255,255,.07);--c0:#5a8dff;--ok:#2fc46e;--bad:#ff6b6e;--shadow:none}}
@@ -47,12 +47,12 @@ footer a{color:var(--sub)}
 </head>
 <body>
 <main>
-  <h1><svg viewBox="0 0 28 28"><rect width="28" height="28" rx="9" fill="#2d6bff"/><rect x="5.5" y="8" width="17" height="12" rx="2.5" fill="none" stroke="#fff" stroke-width="2"/><path d="M9 16.5l3-3 2.5 2 4-4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>상태 표시기 펌웨어 설치</h1>
+  <h1><svg viewBox="0 0 28 28"><rect width="28" height="28" rx="9" fill="#2d6bff"/><rect x="5.5" y="8" width="17" height="12" rx="2.5" fill="none" stroke="#fff" stroke-width="2"/><path d="M9 16.5l3-3 2.5 2 4-4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>상태 표시기 설치와 설정</h1>
   <div class="card" id="card"></div>
   <ol class="steps" id="steps">
     <li><span>보드를 이 폰·컴퓨터에 <b>데이터가 되는 USB-C 선</b>으로 연결</span></li>
-    <li><span><b>보드 연결</b>을 누르고 목록에서 보드 고르기<br>새 보드는 <b>Feather ESP32-S3 TFT</b>, 한 번 넣은 보드는 <b>USB JTAG/serial</b></span></li>
-    <li><span>새 보드는 이름이 바뀌어서 <b>한 번 더</b> 골라요. 그다음 <b>펌웨어 넣기</b></span></li>
+    <li><span><b>보드 연결</b>을 누르고 목록에서 보드 고르기<br><b>Desk Status</b>, 새 보드는 <b>Feather ESP32-S3 TFT</b></span></li>
+    <li><span>Wi-Fi와 날씨 지역은 <b>설정하기</b>, 새 버전은 <b>업데이트</b></span></li>
   </ol>
   <footer>지금 올라와 있는 버전 <span id="latest">확인 중</span> · <a id="file" href="#">파일로 받기</a> · <a href="https://github.com/JinwooJang/desk-status">소스</a> · <span id="build"></span></footer>
 </main>
@@ -65,9 +65,11 @@ footer a{color:var(--sub)}
  *
  * 새 보드는 공장 펌웨어가 자기 USB(239A, "Feather ESP32-S3 TFT")를 쓰느라 칩의 포트(303A:1001)가 가려져 있다.
  * 그 펌웨어는 Arduino로 만든 것이라 통신 속도를 1200으로 바꾸면 스스로 다운로드 모드로 넘어간다(toLoader). 그러면 다른 USB 장치가 되므로
- * 브라우저에서 한 번 더 골라야 한다. 안 넘어가면 BOOT+RST를 안내한다. 우리 펌웨어는 303A:1001로 보여서 다음부터는 바로 된다.
+ * 브라우저에서 한 번 더 골라야 한다. 안 넘어가면 BOOT+RST를 안내한다.
+ * 우리 펌웨어(0.2.0부터)는 303A:4021 "Desk Status"로 보인다. 설정은 명령을 주고받아 바로 하고(talk), 업데이트할 때는 loader 명령으로
+ * 다운로드 모드로 넘긴다. 칩의 포트를 전에 허용했으면 다시 고르지 않아도 이어진다. 0.1.0은 칩의 포트(303A:1001)로 바로 보인다.
  */
-const CHIP = {vendorId: 0x303A, productId: 0x1001}, FACTORY = 0x239A, BUILD = 2;
+const CHIP = {vendorId: 0x303A, productId: 0x1001}, FACTORY = 0x239A, BUILD = 3, OURS = {vendorId: 0x303A, productId: 0x4021};
 const $ = id => document.getElementById(id);
 const esc = t => String(t).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -98,7 +100,15 @@ function draw() {
   if (v.phase === 'nosupport') c.innerHTML = '<div class="big no">' + ICON.x + '</div><h2>이 브라우저에서는 넣을 수 없어요</h2><p class="cap">'
     + (/iPhone|iPad|iPod/i.test(navigator.userAgent) ? 'iPhone·iPad의 브라우저는 USB로 보내는 기능이 없어요.<br>안드로이드 폰이나 컴퓨터에서 열어 주세요.' : '안드로이드 폰은 <b>Chrome</b>, 컴퓨터는 <b>Chrome</b>이나 <b>Edge</b>로 열어 주세요.') + '</p>';
   else if (v.phase === 'start') c.innerHTML = ART + '<h2>보드를 USB로 연결하세요</h2><p class="cap">' + (v.msg ? esc(v.msg) : '연결한 뒤 아래 버튼을 눌러요') + '</p>' + btn('보드 연결', 'connect()', true) + (v.empty ? '<button class="lnk" onclick="byHand()">목록이 계속 비어 있어요</button>' : '') + why;
-  else if (v.phase === 'again') c.innerHTML = ART + '<h2>한 번만 더 골라 주세요</h2><p class="cap">새 보드가 펌웨어를 받을 준비를 마쳤어요.<br>이제 목록에 <b>USB JTAG/serial</b>로 나와요.</p>' + btn('보드 고르기', 'connect()', true);
+  else if (v.phase === 'board') {
+    const i = board.info, old = L && L.version !== i.fw, set = i.wifi !== 'off';
+    c.innerHTML = ART + '<h2>보드를 찾았어요</h2><p class="cap">' + (v.msg ? esc(v.msg) : '설치된 버전 ' + esc(i.fw) + (L ? old ? ' · 새 버전 ' + esc(L.version) : ' · 최신' : '')) + '</p>'
+      + (old && set ? btn('업데이트', 'update()', true) + btn('설정하기', 'settings()') : btn('설정하기', 'settings()', true) + (old ? btn('업데이트', 'update()') : '<button class="lnk" onclick="update()">펌웨어 다시 넣기</button>')) + why;
+  } else if (v.phase === 'setup') {
+    c.innerHTML = '<div id="setup"></div><button class="lnk" onclick="back()">뒤로</button>';
+    import('./setup.js').then(m => m.setup($('setup'), board.ask)).catch(e => { V = {phase: 'start', msg: '보드가 대답하지 않아요. 선을 다시 꽂고 해 보세요', why: whyText(e)}; draw(); });
+  }
+  else if (v.phase === 'again') c.innerHTML = ART + '<h2>한 번만 더 골라 주세요</h2><p class="cap">보드가 펌웨어를 받을 준비를 마쳤어요.<br>이제 목록에 <b>USB JTAG/serial</b>로 나와요.</p>' + btn('보드 고르기', "connect(undefined, '" + (v.then || '') + "')", true);
   else if (v.phase === 'factory') c.innerHTML = '<h2>버튼을 한 번 눌러 주세요</h2><p class="cap">' + (v.why ? '보드가 자동으로 바뀌지 않았어요.<br>' : '') + '처음 한 번만 이렇게 하면 돼요.</p>' + BOOT
     + '<p class="cap">그다음 목록에서 <b>USB JTAG/serial</b>을 골라 주세요.</p>' + btn('보드 연결', 'connect()', true) + why;
   else if (v.phase === 'busy') c.innerHTML = '<h2><span class="spin"></span>' + esc(v.msg) + '</h2><p class="cap">선을 뽑지 마세요</p>';
@@ -107,8 +117,8 @@ function draw() {
     else c.innerHTML = ART + '<h2>보드를 찾았어요</h2><p class="cap">' + (v.msg ? esc(v.msg) : board.pick ? '누르면 목록이 한 번 더 나와요. 같은 보드를 골라 주세요' : '1~2분 걸려요. 저장해 둔 Wi-Fi 설정은 지워지지 않아요') + '</p>' + btn('펌웨어 넣기', 'install()', true) + why;
   } else if (v.phase === 'get' || v.phase === 'send') c.innerHTML = '<h2>' + (v.phase === 'get' ? '펌웨어 받는 중' : '보드에 넣는 중') + ' <span id="pct">' + v.pct + '</span>%</h2>'
     + '<div class="bar"><i id="bar" style="width:' + v.pct + '%"></i></div><p class="cap">' + (v.phase === 'get' ? '&nbsp;' : '선을 뽑지 마세요') + '</p>';
-  else if (v.phase === 'done') c.innerHTML = '<div class="big ok">' + ICON.check + '</div><h2>' + esc(L.version) + ' 버전을 넣었어요</h2><p class="cap">보드 화면이 안 켜지면 <b>RST</b>를 한 번 눌러 주세요</p>'
-    + '<ol class="todo"><li>화면에 <b>보드 점검</b>이 나오는지 보기</li><li>화면의 안내대로 보드를 <b>세웠다가 눕혀서</b> 방향 맞추기</li><li>보드 화면의 QR을 <b>폰 카메라</b>로 찍어 Wi-Fi 넣기</li></ol>' + btn('다른 보드 연결', 'connect()');
+  else if (v.phase === 'done') c.innerHTML = '<div class="big ok">' + ICON.check + '</div><h2>' + esc(L.version) + ' 버전을 넣었어요</h2><p class="cap">처음이면 보드 화면의 안내대로 <b>세웠다가 눕혀서</b> 방향을 맞춘 뒤 Wi-Fi를 넣어 주세요.<br>화면이 안 켜지면 <b>RST</b>를 한 번 눌러요.</p>'
+    + btn('보드 설정하기', 'next()', true) + '<p class="cap" style="margin:14px 0 0">' + (android ? '폰에 뜬 <b>네트워크에 로그인</b> 알림을 눌러도 열려요.' : '컴퓨터 브라우저에서 <a href="http://192.168.7.1/">192.168.7.1</a>로도 열려요.') + '<br>목록에는 <b>Desk Status</b>로 나와요.</p>';
   else if (v.phase === 'fail') c.innerHTML = '<div class="big no">' + ICON.x + '</div><h2>넣지 못했어요</h2><p class="cap">' + esc(v.msg) + '</p>' + (v.boot ? BOOT : '') + btn('다시 해 보기', 'connect()', true) + why;
 }
 const pct = p => { V.pct = p; const b = $('bar'); if (b) { b.style.width = p + '%'; $('pct').textContent = p; } };
@@ -149,6 +159,52 @@ async function openDebug(dev) {
   try { await j.open(); const id = await j.id(); note('jtag ' + id.map(x => x.toString(16)).join(' ')); return {j, chip: id[0]}; }
   catch (e) { await j.close(); throw e; }
 }
+/* 우리 펌웨어에 명령을 보내고 JSON 답을 받는다(firmware/desk_status/usblink.h).
+ * 폰에서는 폰의 드라이버가 인터페이스를 모두 쥐고 있어, 인터페이스를 잡지 않아도 되는 기기 앞 vendor 요청을 쓴다. 컴퓨터에서는 시리얼 한 줄씩. */
+async function talk(d) {
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  let turn = Promise.resolve(), send, close;
+  if (HOW === 'usb') {
+    if (!d.opened) await d.open();
+    let id = Math.floor(Math.random() * 60000);
+    send = async line => {
+      const req = request => ({requestType: 'vendor', recipient: 'device', request, value: id, index: 0x4453});
+      id = id % 65000 + 1;
+      const o = await d.controlTransferOut(req(0x44), enc.encode(line));
+      if (o.status !== 'ok') throw new Error('ask ' + o.status);
+      for (const end = Date.now() + 8000; Date.now() < end; await sleep(40)) {
+        const a = await d.controlTransferIn(req(0x45), 2048);
+        if (a.status !== 'ok') throw new Error('answer ' + a.status);
+        if (a.data.byteLength && a.data.getUint8(0) === 0x31) return JSON.parse(dec.decode(a.data).slice(1));
+      }
+      throw new Error('no answer');
+    };
+    close = () => d.close();
+  } else {
+    await d.open({baudRate: 115200, bufferSize: 4096});
+    await d.setSignals({dataTerminalReady: true, requestToSend: true});
+    const rd = d.readable.getReader();
+    let text = '', got = null, dead = false;
+    (async () => {
+      for (;;) {
+        const {value, done} = await rd.read();
+        if (done) break;
+        text += dec.decode(value, {stream: true});
+        for (let n; (n = text.indexOf('\n')) >= 0; text = text.slice(n + 1)) if (text.startsWith('@@') && got) { got(text.slice(2, n)); got = null; }
+      }
+    })().catch(() => {}).finally(() => { dead = true; });
+    send = async line => {
+      if (dead) throw new Error('closed');
+      const a = new Promise((ok, no) => { got = ok; setTimeout(() => no(new Error('no answer')), 8000); }), w = d.writable.getWriter();
+      try { await w.write(enc.encode('@' + line + '\n')); } finally { w.releaseLock(); }
+      return JSON.parse(await a);
+    };
+    close = async () => { await rd.cancel().catch(() => {}); rd.releaseLock(); await d.close(); };
+  }
+  const ask = line => { const p = turn.then(() => send(line)); turn = p.catch(() => {}); return p; };
+  try { return {ask, d, close: () => Promise.resolve(close()).catch(() => {}), info: await ask('info')}; }
+  catch (e) { await Promise.resolve(close()).catch(() => {}); throw e; }
+}
 /* 공장 펌웨어를 다운로드 모드로 넘긴다: 1200bps로 바꾸기, 안 되면 esptool이 쓰는 DTR/RTS 순서. 넘어가면 그 장치는 사라진다.
  * 폰에서는 통신 인터페이스를 폰이 쥐고 있어 claim할 수 없으므로, claim이 필요 없는 recipient 'device'로 보낸다(TinyUSB는 wIndex로 찾아간다). */
 async function toLoader(io, d) {
@@ -174,6 +230,11 @@ async function toLoader(io, d) {
   } catch (e) { note('switch: ' + e.name + ' ' + e.message); if (e.name === 'SecurityError' || e.name === 'NotAllowedError') throw e; return gone; }
   finally { io.removeEventListener('disconnect', bye); if (HOW === 'usb' && !gone) d.close().catch(() => {}); }
 }
+const IO = HOW === 'usb' ? navigator.usb : navigator.serial;
+const ids = d => HOW === 'usb' ? d : {vendorId: d.getInfo().usbVendorId, productId: d.getInfo().usbProductId};
+const is = (d, what) => { const i = ids(d); return i.vendorId === what.vendorId && i.productId === what.productId; };
+/* 전에 허용한 보드 */
+const known = async what => (await (HOW === 'usb' ? IO.getDevices() : IO.getPorts())).find(d => is(d, what));
 async function fromFactory(io, d) {
   V = {phase: 'busy', msg: '새 보드를 준비하는 중'}; draw();
   const ok = await toLoader(io, d);
@@ -182,16 +243,13 @@ async function fromFactory(io, d) {
 }
 async function find(pick) {
   TRACE = [];
-  if (HOW === 'serial') {
-    const port = pick ? await navigator.serial.requestPort({filters: [{usbVendorId: CHIP.vendorId}, {usbVendorId: FACTORY}]})
-      : (await navigator.serial.getPorts()).find(p => p.getInfo().usbProductId === CHIP.productId);
-    if (!port) return null;
-    return port.getInfo().usbVendorId === FACTORY ? fromFactory(navigator.serial, port) : {port};
-  }
-  const dev = pick ? await navigator.usb.requestDevice({filters: [CHIP, {vendorId: FACTORY}]})
-    : (await navigator.usb.getDevices()).find(d => d.vendorId === CHIP.vendorId && d.productId === CHIP.productId);
-  if (!dev) return null;
-  if (dev.vendorId === FACTORY) return fromFactory(navigator.usb, dev);
+  const chosen = pick ? await (HOW === 'usb' ? IO.requestDevice({filters: [CHIP, OURS, {vendorId: FACTORY}]})
+    : IO.requestPort({filters: [CHIP, OURS, {vendorId: FACTORY}].map(f => ({usbVendorId: f.vendorId, ...(f.productId && {usbProductId: f.productId})}))})) : await known(CHIP) || await known(OURS);
+  if (!chosen) return null;
+  if (ids(chosen).vendorId === FACTORY) return fromFactory(IO, chosen);
+  if (is(chosen, OURS)) return talk(chosen);
+  if (HOW === 'serial') return {port: chosen};
+  const dev = chosen;
   const port = usbPort(dev);
   try { await port.open(); await port.close(); return {port}; }
   catch (e) { note('serial: ' + e.name + ' ' + e.message); try { await dev.close(); } catch (e2) {} }
@@ -200,13 +258,16 @@ async function find(pick) {
 }
 let busy = false;
 window.byHand = () => { V = {phase: 'factory'}; draw(); };
-window.connect = async auto => {
+/* auto: 고르는 창 없이 전에 허용한 보드만. then: 찾은 뒤 이어서 할 일('install', 'setup') */
+window.connect = async (auto, then) => {
   if (busy) return;
   busy = true;
+  if (board && board.close) { await board.close(); board = null; }
   try {
     const b = await find(auto !== true);
-    if (b === 'again') V = {phase: 'again'};
+    if (b === 'again') V = {phase: 'again', then};
     else if (b === 'factory') V = {phase: 'factory', why: whyText()};
+    else if (b && b.ask) { board = b; V = {phase: then === 'setup' ? 'setup' : 'board'}; }
     else if (b) { board = b; V = {phase: 'ready', why: b.pick ? whyText() : ''}; }
     else return;
   } catch (e) {
@@ -215,8 +276,35 @@ window.connect = async auto => {
       : {phase: 'start', empty: true, msg: '목록에서 보드를 골라 주세요. 아무것도 안 나오면 선을 다시 꽂거나 데이터가 되는 선으로 바꿔 보세요'}
       : {phase: 'start', msg: e.name === 'SecurityError' || e.name === 'NotAllowedError' ? '보드 접근을 물으면 허용을 눌러 주세요' : '보드를 열지 못했어요. 아래 회색 글씨를 알려 주세요', why: whyText(e)};
   } finally { busy = false; }
+  if (V.phase === 'ready' && then === 'install' && !board.pick) return install();
   draw();
-  if (V.phase === 'again') connect(true);      // 전에 허용한 적이 있으면 고르지 않아도 된다
+  if (V.phase === 'again' && auto !== true) connect(true, then);      // 전에 허용한 적이 있으면 고르지 않아도 된다
+};
+window.settings = () => { V = {phase: 'setup'}; draw(); };
+window.back = async () => { try { board.info = await board.ask('info'); V = {phase: 'board'}; } catch (e) { V = {phase: 'start', msg: '보드가 대답하지 않아요. 다시 연결해 주세요'}; } draw(); };
+/* 다 넣은 뒤: 다시 켜진 보드를 전에 허용했으면 바로, 아니면 골라서 설정으로 */
+window.next = async () => { await connect(await known(OURS) ? true : undefined, 'setup'); };
+/* 우리 펌웨어가 도는 보드를 다운로드 모드로 넘기고 이어서 넣는다 */
+window.update = async () => {
+  if (busy) return;
+  busy = true;
+  const {ask, close, d} = board;
+  let gone = false;
+  const bye = e => { if (HOW === 'serial' || e.device === d) gone = true; };
+  V = {phase: 'busy', msg: '업데이트를 준비하는 중'}; draw();
+  TRACE = [];
+  IO.addEventListener('disconnect', bye);
+  await ask('loader').catch(e => note('loader: ' + e.name + ' ' + e.message));
+  for (let i = 0; i < 80 && !gone; i++) await sleep(50);
+  IO.removeEventListener('disconnect', bye);
+  await close(); board = null;
+  if (!gone) gone = await toLoader(IO, d);
+  let back = null;
+  for (let i = 0; i < 16 && gone && !back; i++) { await sleep(250); back = await known(CHIP); }
+  busy = false;
+  if (back) { await sleep(300); await connect(true, 'install'); if (V.phase !== 'busy') return; }
+  V = gone ? {phase: 'again', then: 'install'} : {phase: 'factory', why: whyText()};
+  draw();
 };
 
 /* ---------------------------------------------------------------- 칩에 쓰기: 두 길이 같은 모양
@@ -277,6 +365,7 @@ async function loadLatest() {
     if (r.ok && /^\d+(\.\d+){1,3}$/.test(j.version) && /^[\w.-]+\.bin$/.test(j.file) && /^[0-9a-f]{64}$/.test(j.sha256) && j.size > 0x20000) { L = j; $('file').href = j.file; }
   } catch (e) { L = null; }
   $('latest').textContent = L ? L.version : '확인하지 못함';
+  if (V.phase === 'board') draw();
 }
 async function getFile() {
   V = {phase: 'get', pct: 0}; draw();
@@ -339,9 +428,9 @@ $('build').textContent = 'p' + BUILD;
 loadLatest();
 /* 한 번 허용한 보드는 꽂기만 해도 알아본다 */
 if (HOW) {
-  const io = HOW === 'usb' ? navigator.usb : navigator.serial, auto = () => { if (['start', 'again', 'factory'].includes(V.phase)) connect(true); };
+  const io = IO, auto = () => { if (['start', 'again', 'factory'].includes(V.phase)) connect(true, V.then); };
   io.addEventListener('connect', () => setTimeout(auto, 600));
-  io.addEventListener('disconnect', () => { if (V.phase === 'ready') { board = null; V = {phase: 'start', msg: '선이 빠졌어요. 다시 꽂으면 이어서 해요'}; draw(); } });
+  io.addEventListener('disconnect', () => { if (['ready', 'board', 'setup'].includes(V.phase)) { board = null; V = {phase: 'start', msg: '선이 빠졌어요. 다시 꽂으면 이어서 해요'}; draw(); } });
   auto();
 }
 </script>
