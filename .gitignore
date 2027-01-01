@@ -1,0 +1,4 @@
+build/
+firmware/desk_status/fonts_data.c
+relay/config.json
+__pycache__/
