@@ -85,8 +85,9 @@ int main(int argc, char **argv) {
   if (!loadFonts()) { puts("FAIL fonts"); return 1; }
   LGFX_Sprite g; g.setColorDepth(16);
   Model m; m.wifi = true; m.hour = 14; m.minute = 5;
-  auto land = [&] { g.deleteSprite(); g.createSprite(240, 135); };
-  auto port = [&] { g.deleteSprite(); g.createSprite(135, 240); };
+  static uint16_t frame[240 * 135];  // 보드와 같이 버퍼 하나를 가로와 세로가 나눠 쓴다
+  auto land = [&] { g.setBuffer(frame, 240, 135, 16); };
+  auto port = [&] { g.setBuffer(frame, 135, 240, 16); };
   land();
   ui::check(g, true, 0x6B, true, 0x77, 2048, "v0.1.0"); save(g, "01-check");
   ui::calibrate(g, 0, true, 60); save(g, "02-cal-stand"); ui::calibrate(g, 1, false, 0); save(g, "03-cal-lie");
