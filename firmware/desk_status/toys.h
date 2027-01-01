@@ -10,8 +10,8 @@ using paint::Band;
 constexpr int W = 240, H = 135;
 enum Kind : int8_t { NONE, GLOBE, SAND, LIFT, KINDS };
 
-// 화면의 오른쪽(gx)과 아래쪽(gy)으로 당기는 힘(g), 보드가 화면에서 시계 방향으로 도는 빠르기(rad/s)
-struct Motion { float gx = 0, gy = 1, spin = 0; };
+// 화면의 오른쪽(gx)과 아래쪽(gy)으로 당기는 힘(g), 보드가 화면에서 시계 방향으로 도는 빠르기(rad/s), 세 축을 합친 힘(가만히 있으면 1)
+struct Motion { float gx = 0, gy = 1, spin = 0, pull = 1; };
 
 struct Dice {
   uint32_t s = 2463534242u;
@@ -62,7 +62,7 @@ class Globe {
     stir *= 1 - fminf(1, dt * 0.55f);
     spin_ = clampf(spin_ - (m.spin - last_), -9, 9) * (1 - fminf(1, dt * 0.8f));  // 물은 제자리에 있으려 한다
     last_ = m.spin;
-    bool flow = stir > 0.02f, lift = stir > 0.22f || fabsf(spin_) > 1.5f, down = sy_ > 0.35f;
+    bool flow = stir > 0.02f, lift = stir > 0.22f || fabsf(spin_) > 1.5f, down = sy_ > 0.15f;  // 케이스는 눕혀도 0.26쯤 남는다
     float follow = fminf(1, dt * 5), up = (lift ? fmaxf(stir, 0.3f) * 5 : 4) * dt;
     for (int i = 0; i < N; i++) {
       Flake &f = f_[i];
@@ -436,7 +436,7 @@ class Lift {
   void step(const Motion &m, float dt) {
     clock_ += dt;
     shown_ += (height - shown_) * fminf(1, dt * 8);
-    float j = fabsf(sqrtf(m.gx * m.gx + m.gy * m.gy) - 1);
+    float j = fabsf(m.pull - 1);
     shake_ = fmaxf(0, shake_ - dt * 1.5f);
     if (j > 0.8f && !hit_) shake_ += 1;
     hit_ = j > 0.8f;

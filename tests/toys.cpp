@@ -52,7 +52,9 @@ static int globe() {
   for (int i = 0; i < 30; i++) box.step({0, 1, 8}, 1 / 60.0f);  // 돌리면 물이 늦게 따라온다
   run({}, 0.2f);
   CHECK(box.globe.resting() < toys::Globe::N * 0.8f);
-  run({}, 30);
+  run({0, 0.26f, 0}, 40);  // 케이스에 넣어 눕혀도 쌓인다
+  CHECK(box.globe.resting() > toys::Globe::N * 0.9f);
+  run({}, 2);
   // 뒤집기: 중력이 먼저 반대가 되고 0.35초 뒤 화면이 돈다. 바닥의 눈은 위로 가 있다가 다시 내린다
   run({0, -1, 0}, 0.35f);
   float before = box.globe.meanY();
@@ -143,7 +145,10 @@ static int lift() {
   CHECK(fabsf(l.last.rise + 10.5f) < 0.8f);
   go(-8, 15); shot("83-lift-down"); go(0, 6);
   CHECK(l.height < -80 && l.bestSpeed > 7.5f); shot("84-lift-below");
-  for (int i = 0; i < 90; i++) box.step({0, i / 6 % 2 ? 2.3f : 0.2f, 0}, 1 / 60.0f);
+  float keep = l.height;
+  run({0, 0, 0, 1}, 3);  // 눕히거나 천천히 기울이는 것으로는 0이 되지 않는다
+  CHECK(l.height == keep);
+  for (int i = 0; i < 90; i++) box.step({0, 1, 0, i / 6 % 2 ? 2.3f : 0.6f}, 1 / 60.0f);
   CHECK(fabsf(l.height) < 0.01f); shot("85-lift-zero");
   go(0, 10); CHECK(fabsf(l.height) < 0.6f && !l.moving);
   return 0;

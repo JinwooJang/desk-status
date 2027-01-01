@@ -218,7 +218,7 @@ static void stepToy(int rotation) {
   float dt = fminf((now - last) / 1e6f, 0.5f), x, y, z, w, p, c;
   last = now;
   toys::Motion m;
-  if (imu.read(x, y, z)) orient.gravity(x, y, rotation, m.gx, m.gy);
+  if (imu.read(x, y, z)) { orient.gravity(x, y, rotation, m.gx, m.gy); m.pull = sqrtf(x * x + y * y + z * z); }
   if (play.kind == toys::GLOBE && imu.spin(w)) m.spin = -w * orient.nz;
   play.step(m, dt);
   if (play.kind == toys::LIFT && now - baroAt >= 45000) {
