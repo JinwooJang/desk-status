@@ -1,6 +1,6 @@
 // 설치 페이지를 안드로이드 Chrome 흉내로 열어 전체 흐름을 시험한다. USB와 칩은 대역이고(jtag.js를 바꿔 끼움), 페이지 코드는 그대로다.
 //   node tests/page.cjs <make_site.py 결과 폴더> [그림을 둘 폴더]
-const {chromium} = require('playwright');
+const {chromium} = require(process.env.CHROME ? 'playwright-core' : 'playwright');  // CHROME=chrome: 설치된 Chrome으로
 const http = require('http'), fs = require('fs'), path = require('path'), assert = require('assert');
 const ROOT = path.resolve(process.argv[2]), SHOTS = process.argv[3];
 const TYPE = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.json': 'application/json'};
@@ -35,7 +35,7 @@ const init = () => {
 };
 (async () => {
   await new Promise(r => srv.listen(0, '127.0.0.1', r));
-  const b = await chromium.launch();
+  const b = await chromium.launch({channel: process.env.CHROME});
   const ctx = await b.newContext({viewport: {width: 412, height: 860}, userAgent: 'Mozilla/5.0 (Linux; Android 17; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36'});
   await ctx.addInitScript(init);
   await ctx.route('**/jtag.js', r => r.fulfill({contentType: 'text/javascript', body: FAKE}));
