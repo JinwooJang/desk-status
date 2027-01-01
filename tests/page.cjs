@@ -3,6 +3,7 @@
 const {chromium} = require(process.env.CHROME ? 'playwright-core' : 'playwright');  // CHROME=chrome: 설치된 Chrome으로
 const http = require('http'), fs = require('fs'), path = require('path'), assert = require('assert');
 const ROOT = path.resolve(process.argv[2]), SHOTS = process.argv[3];
+const WAIT = {timeout: 40000, polling: 100};      // 뒤에 있는 탭은 화면을 그리지 않아 기본값(raf)으로는 늦게 안다
 const TYPE = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.json': 'application/json'};
 // 플래시 4MB를 가진 가짜 칩. cutAt 바이트를 쓰면 끊긴다.
 const FAKE = `
@@ -23,7 +24,7 @@ const API = `(() => {
   return window.__api = line => {
     s.lines.push(line.split(' ')[0]);
     if (line === 'info') { const c = s.cfg; if (s.wifi === 'try') s.wifi = c.pass === 'wrongpass' ? 'pass' : 'ok';
-      return {ok: true, fw: s.fw || '0.1.0', ssid: c.ssid, pass: !!c.pass, ...(c.lat !== undefined && {lat: c.lat, lon: c.lon}), feed: c.feed, token: !!c.token, wifi: s.wifi, ...(s.wifi === 'ok' && {ip: '192.168.0.23'})}; }
+      return {ok: true, fw: s.fw || '${JSON.parse(fs.readFileSync(path.join(ROOT, 'latest.json'))).version}', ssid: c.ssid, pass: !!c.pass, ...(c.lat !== undefined && {lat: c.lat, lon: c.lon}), feed: c.feed, token: !!c.token, wifi: s.wifi, ...(s.wifi === 'ok' && {ip: '192.168.0.23'})}; }
     if (line === 'scan') { s.busy = 2; s.scanned = true; return {ok: true}; }
     if (line === 'nets') { if (s.busy) s.busy--; return {ok: true, busy: !!s.busy, failed: false, nets: s.scanned && !s.busy ? NETS : []}; }
     if (line.startsWith('save ')) { const o = JSON.parse(line.slice(5)); s.sent = o; if (o.ssid !== s.cfg.ssid) s.cfg.pass = ''; Object.assign(s.cfg, o); s.wifi = 'try'; return {ok: true}; }
@@ -69,21 +70,21 @@ const init = () => {
 };
 (async () => {
   await new Promise(r => srv.listen(0, '127.0.0.1', r));
-  const b = await chromium.launch({channel: process.env.CHROME});
+  const b = await chromium.launch({channel: process.env.CHROME, executablePath: process.env.CHROME_PATH});
   const ctx = await b.newContext({viewport: {width: 412, height: 860}, userAgent: 'Mozilla/5.0 (Linux; Android 17; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36'});
   await ctx.addInitScript(init); await ctx.addInitScript(API);
   await ctx.route('**/jtag.js', r => r.fulfill({contentType: 'text/javascript', body: FAKE}));
   const errs = [];
   const base = 'http://127.0.0.1:' + srv.address().port + '/';
   const open = async () => { const p = await ctx.newPage(); p.on('pageerror', e => errs.push(String(e))); await p.goto(base); await p.waitForFunction(() => /\d/.test(document.getElementById('latest').textContent)); return p; };
-  const see = (p, t) => p.waitForFunction(x => document.getElementById('card').innerText.includes(x), t, {timeout: 20000});
+  const see = (p, t) => p.waitForFunction(x => document.getElementById('card').innerText.includes(x), t, WAIT);
   const shot = (p, n) => SHOTS && p.screenshot({path: path.join(SHOTS, 'page-' + n + '.png'), fullPage: true});
   const L = JSON.parse(fs.readFileSync(path.join(ROOT, 'latest.json'))), img = fs.readFileSync(path.join(ROOT, L.file));
   // 같은 보드(플래시 내용 그대로)를 새로 연 것처럼 처음 화면으로
   const reopen = async p => { await p.evaluate(() => { V = {phase: 'start'}; draw(); }); return p; };
   // 빈 보드의 설정 화면을 사람처럼 채운다: 빠진 것 안내 -> 틀린 비밀번호 -> 맞는 비밀번호
   const settings = async (p, n) => {
-    const say = t => p.waitForFunction(x => document.querySelector('.say').textContent.includes(x), t, {timeout: 20000});
+    const say = t => p.waitForFunction(x => document.querySelector('.say').textContent.includes(x), t, WAIT);
     await p.waitForSelector('.net:has-text("집 와이파이")'); await p.click('text=저장하고 연결'); await say('골라 주세요');
     assert.strictEqual(await p.locator('.net b').count(), 0);      // 이름 속의 태그는 글자로만
     await p.click('.net:has-text("카페")'); assert(!(await p.isVisible('#dsp')));
@@ -97,8 +98,8 @@ const init = () => {
   const flash = (p, a, n) => p.evaluate(([a, n]) => Array.from(__f.flash.slice(a, a + n)), [a, n]).then(Buffer.from);
 
   const factory = (p, obey) => p.evaluate(o => { __pick = 'factory'; __f.obey = o; __f.log = []; }, obey), log = p => p.evaluate(() => __f.log);
-  // 시나리오는 서로 다른 탭이라 동시에 돌린다
-  await Promise.all([
+  // 시나리오는 서로 다른 탭이라 셋씩 동시에 돌린다
+  const jobs = [
   async () => {
   let p;
   // 공장 펌웨어가 켜진 새 보드: 버튼 없이 다운로드 모드로 넘기고, 한 번 더 골라 첫 설치
@@ -179,7 +180,8 @@ const init = () => {
   p = await open(); await p.route('**/*.bin', r => r.fulfill({body: Buffer.alloc(img.length)})); await p.click('text=보드 연결'); await see(p, '보드를 찾았어요'); await p.click('text=펌웨어 넣기'); await see(p, '펌웨어를 받지 못했어요');
   assert.deepStrictEqual(await p.evaluate(() => __f.log), []);
   },
-  ].map(f => f()));
+  ];
+  await Promise.all([0, 1, 2].map(async () => { while (jobs.length) await jobs.shift()(); }));
   assert.deepStrictEqual(errs, []);
   console.log('page ok'); await b.close(); srv.close();
 })().catch(e => { console.error(e); process.exit(1); });
