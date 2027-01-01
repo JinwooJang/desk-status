@@ -160,7 +160,7 @@ int main(int argc, char **argv) {
   auto land = [&] { g.setBuffer(frame, 240, 135, 16); };
   auto port = [&] { g.setBuffer(frame, 135, 240, 16); };
   land();
-  ui::check(g, true, 0x6B, true, 0x77, 2048, "v0.3.0"); save(g, "01-check");
+  ui::check(g, true, 0x6B, true, 0x77, 2048, "v0.4.0"); save(g, "01-check");
   ui::calibrate(g, 0, true, 60); save(g, "02-cal-stand"); ui::calibrate(g, 1, false, 0); save(g, "03-cal-lie");
   ui::setup(g, "Desk-3F2A", "48213907", false); save(g, "04-setup");
   ui::setup(g, "Desk-3F2A", "48213907", true); save(g, "04-setup-usb");
@@ -197,22 +197,61 @@ int main(int argc, char **argv) {
 
   {  // 애니메이션 시험: 60장/초로 돌리면서 중간 장면을 뽑는다
     static uint16_t page[2][240 * 135];
+    land();
     Model w = m;
-    w.hasWeather = true; w.temp = 24; w.hpa = 1014; w.weatherAge = 60;
+    w.hasWeather = true; w.temp = 24; w.hpa = 1014; w.weatherAge = 60; w.wifi = true;
     anim::Show show;
-    CHECK(show.has(anim::SKY) && !show.has(anim::SLIDE));
+    CHECK(show.has(anim::SKY_SCENE) && !show.has(anim::SLIDE));
     for (int i = 0; i < 2; i++) { g.setBuffer(page[i], 240, 135, 16); anim::drawPage(g, i, w); show.pages[i] = page[i]; }
     CHECK(show.has(anim::SLIDE));
     g.setBuffer(frame, 240, 135, 16);
-    const float AT[anim::SCENES][2] = {{0.5f, 3}, {0.5f, 3}, {2.08f, 2.25f}, {0.5f, 2.72f}, {2.5f, 7}};
-    for (int s = 0; s < anim::SCENES; s++) {
-      show.enter(s);
+    const float AT[anim::SKY_SCENE][2] = {{0.5f, 3}, {0.5f, 3}, {2.08f, 2.25f}, {0.5f, 2.72f}};
+    for (int s = 0; s < anim::SKY_SCENE; s++) {
+      show.enter(s, w, g);
       for (int i = 0, k = 0; i < 600; i++) {
         float t = i / 60.0f;
-        show.draw(g, s, t, 1 / 60.0f, 0.5f, 0.85f, w, i < 60 ? 0 : 60);
+        show.draw(g, s, t, 1 / 60.0f, 0.5f, 0.85f, i < 60 ? 0 : 60);
         if (k < 2 && t >= AT[s][k]) { char n[16]; snprintf(n, sizeof n, "2%d-anim-%c", s, 'a' + k++); save(g, n); }
       }
     }
+    // 날씨 장면. 띠로 나눠 그린 것이 한 번에 그린 것과 같다
+    show.enter(anim::SKY_SCENE, w, g);
+    static uint16_t parts[240 * 135];
+    for (int i = 0; i < anim::SKIES; i++) {
+      float t = (i + 0.3f) * anim::SKY_S;
+      show.sky(ui::whole(g), t, w);
+      char n[16]; snprintf(n, sizeof n, "3%d-sky", i); save(g, n);
+      for (int k = 0; k < 3; k++) show.sky({parts + k * 45 * 240, 240, 135, k * 45, k * 45 + 45}, t, w);
+      CHECK(!memcmp(parts, frame, sizeof parts));
+    }
+    // LOOP를 넘어갈 때 튀지 않는다
+    for (int i = 0; i < anim::SKIES; i++) {
+      Model s = anim::Show::sample(w, i);
+      ui::weather(g, s, 0); memcpy(parts, frame, sizeof parts);
+      ui::weather(g, s, sky::LOOP - 0.0005f);
+      int far = 0;
+      for (int k = 0; k < 240 * 135; k++) { int a = paint::swap(parts[k]), b = paint::swap(frame[k]); if (abs((a >> 11) - (b >> 11)) > 3 || abs((a & 31) - (b & 31)) > 3) far++; }
+      CHECK(s.code == 95 || far < 60);
+    }
+    port();
+    for (int i = 0; i < anim::SKIES; i++) { char n[16]; snprintf(n, sizeof n, "4%d-port", i); ui::weather(g, anim::Show::sample(w, i), i == 5 ? 24.03f : 20.0f + i); save(g, n); }
+    land();
+  }
+  {  // 전환: 처음은 앞 화면, 끝은 다음 화면, 중간은 둘 다
+    static uint16_t a[240 * 135], b[240 * 135];
+    Model f = m;
+    f.feedSet = true; f.hasWeather = true; f.code = 2; f.temp = 24;
+    ui::draw(g, f, ui::STOCKS, 0); memcpy(a, frame, sizeof a);
+    ui::draw(g, f, ui::STOCKS, 1); memcpy(b, frame, sizeof b);
+    paint::slide(ui::whole(g), a, b, 0); CHECK(!memcmp(frame, a, sizeof a));
+    paint::slide(ui::whole(g), a, b, 240); CHECK(!memcmp(frame, b, sizeof b));
+    paint::slide(ui::whole(g), a, b, 100); save(g, "50-slide");
+    ui::draw(g, f, ui::WEATHER, 0, 5); memcpy(b, frame, sizeof b);
+    paint::fade(ui::whole(g), a, 32); CHECK(!memcmp(frame, b, sizeof b));
+    paint::fade(ui::whole(g), a, 12); save(g, "51-fade");
+    memcpy(frame, b, sizeof b); paint::fade(ui::whole(g), a, 0); CHECK(!memcmp(frame, a, sizeof a));
+    CHECK(ui::shownScreen(f, ui::STOCKS) == ui::STOCKS && ui::shownPage(f, ui::STOCKS, 3) == 1 && ui::shownPage(f, ui::WEATHER, 3) == 0);
+    f.feedSet = false; CHECK(ui::shownScreen(f, ui::TASKS) == ui::WEATHER);
   }
   // 공이 구르는 방향: 센서 축이 어느 쪽이든, 화면 오른쪽을 내리면 오른쪽으로
   for (int nz : {1, -1}) for (int q = 0; q < 4; q++) {

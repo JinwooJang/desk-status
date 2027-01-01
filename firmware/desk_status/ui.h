@@ -2,13 +2,18 @@
 #pragma once
 #include <stdio.h>
 #include <string>
+#include <vector>
 #include "fonts.h"
 #include "model.h"
+#include "sky.h"
 
 namespace ui {
 using Canvas = LGFX_Sprite;
 constexpr uint32_t BG = 0x0B0E14u, CARD = 0x1A1F2Au, LINE = 0x2A3140u, TEXT = 0xF2F4F8u, SUB = 0x98A2B3u;
 constexpr uint32_t UP = 0xFF5A5Fu, DOWN = 0x4D94FFu, OK = 0x35C77Bu, WARN = 0xFFB020u;  // 상승 빨강, 하락 파랑
+// 글자 묶음의 색. INK는 움직이는 배경 위에 얹을 글자라 검은 바탕에 밝게 그린다(Overlay)
+struct Tone { uint32_t bg, card, text, sub, warn; };
+constexpr Tone PAPER = {BG, CARD, TEXT, SUB, WARN}, INK = {0, 0, 0xFFFFFF, 0xD3DCE9, 0xFFC457};
 
 inline void text(Canvas &g, const lgfx::IFont *f, uint32_t color, const char *s, int x, int y, lgfx::textdatum_t d, uint32_t bg = BG) {
   g.setFont(f);
@@ -49,17 +54,17 @@ inline std::string age(uint32_t s) {
 }
 
 // 맨 위 한 줄: 제목, 오래된 데이터 표시, 시각
-inline void header(Canvas &g, const Model &m, const char *title, uint32_t dataAge, uint32_t staleAfter) {
-  text(g, &F_LABEL, SUB, title, 8, 11, lgfx::middle_left);
+inline void header(Canvas &g, const Model &m, const char *title, uint32_t dataAge, uint32_t staleAfter, const Tone &c = PAPER) {
+  text(g, &F_LABEL, c.sub, title, 8, 11, lgfx::middle_left, c.bg);
   int x = g.width() - 8;
   if (m.hour >= 0) {
     char b[24];
     snprintf(b, sizeof b, "%02d:%02d", m.hour, m.minute);
-    text(g, &F_LABEL, TEXT, b, x, 11, lgfx::middle_right);
+    text(g, &F_LABEL, c.text, b, x, 11, lgfx::middle_right, c.bg);
     x -= width(g, &F_LABEL, b) + 8;
   }
-  if (!m.wifi) text(g, &F_LABEL, WARN, "Wi-Fi 끊김", x, 11, lgfx::middle_right);
-  else if (dataAge != NEVER && dataAge > staleAfter) text(g, &F_LABEL, WARN, age(dataAge).c_str(), x, 11, lgfx::middle_right);
+  if (!m.wifi) text(g, &F_LABEL, c.warn, "Wi-Fi 끊김", x, 11, lgfx::middle_right, c.bg);
+  else if (dataAge != NEVER && dataAge > staleAfter) text(g, &F_LABEL, c.warn, age(dataAge).c_str(), x, 11, lgfx::middle_right, c.bg);
 }
 
 inline void message(Canvas &g, const char *title, const char *l1 = "", const char *l2 = "", int cy = -1) {
@@ -69,6 +74,7 @@ inline void message(Canvas &g, const char *title, const char *l1 = "", const cha
   if (*l2) text(g, &F_LABEL, SUB, l2, x, y + 26, lgfx::middle_center);
 }
 inline void clear(Canvas &g) { g.fillScreen(rgb(g, BG)); }
+inline paint::Band whole(Canvas &g) { return {(uint16_t *)g.getBuffer(), (int)g.width(), (int)g.height(), 0, (int)g.height()}; }
 
 // 데이터가 없을 때의 안내. 그렸으면 true
 inline bool feedMissing(Canvas &g, const Model &m) {
@@ -81,8 +87,9 @@ inline bool feedMissing(Canvas &g, const Model &m) {
   return true;
 }
 
-constexpr int STOCK_ROWS = 4;
+constexpr int STOCK_ROWS = 4, TASK_ROWS = 3;
 inline int stockPages(const Model &m) { return m.nStocks ? (m.nStocks + STOCK_ROWS - 1) / STOCK_ROWS : 1; }
+inline int taskPages(const Model &m) { return m.nTasks ? (m.nTasks + TASK_ROWS - 1) / TASK_ROWS : 1; }
 
 // 제목 옆에 몇 번째 쪽인지
 inline void dots(Canvas &g, const char *title, int page, int pages) {
@@ -118,13 +125,13 @@ inline void stocks(Canvas &g, const Model &m, int page) {
 }
 
 inline void tasks(Canvas &g, const Model &m, int page) {
-  constexpr int ROWS = 3;
+  constexpr int ROWS = TASK_ROWS;
   clear(g);
   const char *TITLE = "작업 진행률";
   header(g, m, TITLE, m.feedAge, 180);
   if (feedMissing(g, m)) return;
   if (!m.nTasks) return message(g, "진행 중인 작업이 없어요", "", "", 74);
-  int pages = (m.nTasks + ROWS - 1) / ROWS;
+  int pages = taskPages(m);
   page %= pages;
   for (int i = 0; i < ROWS; i++) {
     int k = page * ROWS + i;
@@ -162,74 +169,124 @@ inline const char *weatherName(int c) {
   if (c >= 95) return "뇌우";
   return "날씨";
 }
-inline void weatherIcon(Canvas &g, int c, bool day, int x, int y) {
-  auto sun = [&](int cx, int cy, int r) {
-    if (!day) { g.fillCircle(cx, cy, r, rgb(g, 0xFFE08A)); g.fillCircle(cx + r / 2, cy - r / 3, r * 5 / 6, rgb(g, BG)); return; }
-    g.fillCircle(cx, cy, r, rgb(g, 0xFFC53D));
-    for (int i = 0; i < 8; i++) {
-      float a = i * 0.7854f;
-      g.drawWideLine(cx + cosf(a) * (r + 4), cy + sinf(a) * (r + 4), cx + cosf(a) * (r + 8), cy + sinf(a) * (r + 8), 1.5f, rgb(g, 0xFFC53D));
-    }
-  };
-  auto cloud = [&](int cx, int cy, uint32_t col) {
-    uint32_t k = rgb(g, col);
-    g.fillCircle(cx - 11, cy + 2, 9, k); g.fillCircle(cx + 1, cy - 5, 12, k); g.fillCircle(cx + 13, cy + 3, 8, k);
-    g.fillRoundRect(cx - 20, cy + 1, 41, 11, 5, k);
-  };
-  if (c <= 1) return sun(x, y, 13);
-  if (c == 2) { sun(x + 9, y - 8, 9); return cloud(x - 3, y + 5, 0xD5DCE8); }
-  if (c == 45 || c == 48) { for (int i = 0; i < 4; i++) g.fillRoundRect(x - 19 + (i & 1) * 5, y - 12 + i * 8, 33, 4, 2, rgb(g, 0xAAB4C4)); return; }
-  cloud(x, y - 5, c == 3 ? 0xB8C2D1 : 0x93A0B4);
-  bool snow = (c >= 71 && c <= 77) || c == 85 || c == 86;
-  if (c >= 95) g.fillTriangle(x + 3, y + 5, x - 6, y + 17, x + 1, y + 15, rgb(g, 0xFFC53D)), g.fillTriangle(x - 1, y + 13, x + 7, y + 12, x - 3, y + 24, rgb(g, 0xFFC53D));
-  else if (c != 3) for (int i = -1; i < 2; i++) {
-    if (snow) g.fillCircle(x + i * 11, y + 15 + (i & 1) * 3, 2, rgb(g, TEXT));
-    else g.drawWideLine(x + i * 11 + 2, y + 11, x + i * 11 - 2, y + 19, 1.5f, rgb(g, DOWN));
-  }
-}
 
-inline void pressureCard(Canvas &g, const Model &m, int left, int top, int w, int h) {
+constexpr int CARD_BOX[2][4] = {{6, 156, 123, 78}, {136, 26, 98, 103}};  // 기압 칸: 세로 화면, 가로 화면
+inline void pressure(Canvas &g, const Model &m, const int (&box)[4], const Tone &c) {
   char b[40];
-  int x = left + w / 2;
-  g.fillRoundRect(left, top, w, h, 10, rgb(g, CARD));
-  text(g, &F_LABEL, SUB, "이 자리의 기압", x, top + 15, lgfx::middle_center, CARD);
-  if (isnan(m.hpa)) return text(g, &F_BODY, WARN, "센서 없음", x, top + 44, lgfx::middle_center, CARD);
+  int x = box[0] + box[2] / 2, top = box[1], h = box[3];
+  text(g, &F_LABEL, c.sub, "이 자리의 기압", x, top + 15, lgfx::middle_center, c.card);
+  if (isnan(m.hpa)) return text(g, &F_BODY, c.warn, "센서 없음", x, top + 44, lgfx::middle_center, c.card);
   snprintf(b, sizeof b, "%.0f", m.hpa);
   int n = width(g, &F_NUM, b), at = x - (n + 4 + width(g, &F_LABEL, "hPa")) / 2;
-  text(g, &F_NUM, TEXT, b, at, top + h / 2, lgfx::middle_left, CARD);
-  text(g, &F_LABEL, SUB, "hPa", at + n + 4, top + h / 2 + 5, lgfx::middle_left, CARD);
-  if (isnan(m.hpaDelta3h)) return text(g, &F_LABEL, SUB, "변화 재는 중", x, top + h - 15, lgfx::middle_center, CARD);
+  text(g, &F_NUM, c.text, b, at, top + h / 2, lgfx::middle_left, c.card);
+  text(g, &F_LABEL, c.sub, "hPa", at + n + 4, top + h / 2 + 5, lgfx::middle_left, c.card);
+  if (isnan(m.hpaDelta3h)) return text(g, &F_LABEL, c.sub, "변화 재는 중", x, top + h - 15, lgfx::middle_center, c.card);
   snprintf(b, sizeof b, "3시간 %+.1f", m.hpaDelta3h);
-  text(g, &F_LABEL, m.hpaDelta3h <= -2 ? WARN : SUB, b, x, top + h - 15, lgfx::middle_center, CARD);
+  text(g, &F_LABEL, m.hpaDelta3h <= -2 ? c.warn : c.sub, b, x, top + h - 15, lgfx::middle_center, c.card);
 }
 
-inline void weather(Canvas &g, const Model &m) {  // 가로는 좌우로, 세로는 위아래로 나눈다
-  bool wide = g.width() > g.height();
-  clear(g);
-  header(g, m, "날씨", m.weatherAge, 5400);
-  int cx = wide ? 64 : 67, top = wide ? 46 : 54;
+// 움직이는 배경 위에 얹을 글자. 글자를 매 장 새로 그리면 느려서(실측 초당 49장) 한 번 그린 것을 픽셀만 골라 들고 있는다.
+// 검은 바탕에 그린 그림에서 가장 밝은 채널을 불투명도로 읽는다: 흰색은 불투명, 회색은 반투명한 흰색이 된다
+class Overlay {
+  std::vector<uint16_t> ink_;  // 줄마다 [길이 << 8 | x, 픽셀 길이만큼]을 되풀이한다
+  uint16_t at_[241] = {};      // y줄이 시작하는 곳
+  int h_ = 0;
+
+ public:
+  void capture(Canvas &g) {
+    const uint16_t *p = (const uint16_t *)g.getBuffer();
+    int w = g.width();
+    h_ = g.height();
+    ink_.clear();
+    for (int y = 0; y < h_; y++, p += w) {
+      at_[y] = ink_.size();
+      for (int x = 0; x < w; x++) {
+        if (!p[x]) continue;
+        int from = x;
+        while (x < w && p[x]) x++;
+        ink_.push_back((x - from) << 8 | from);
+        ink_.insert(ink_.end(), p + from, p + x);
+      }
+    }
+    at_[h_] = ink_.size();
+  }
+  void blend(const paint::Band &b) const {
+    if (b.h != h_) return;
+    for (int y = b.y0; y < b.y1; y++) {
+      const uint16_t *s = ink_.data() + at_[y], *end = ink_.data() + at_[y + 1];
+      while (s < end) {
+        uint16_t *p = b.row(y) + (*s & 255);
+        for (int n = *s++ >> 8; n; n--, p++, s++) {
+          uint16_t c = paint::swap(*s);
+          int a = c >> 11, e = ((c >> 5 & 63) + 1) >> 1;
+          if (e > a) a = e;
+          if ((c & 31) > a) a = c & 31;
+          a += a >> 4;
+          *p = a >= 32 ? *s : paint::pack(((paint::spread(*p) * (32 - a)) >> 5 & 0x07E0F81F) + paint::spread(*s));
+        }
+      }
+    }
+  }
+};
+
+inline bool wide(int w, int h) { return w > h; }
+// 날씨 화면의 글자. 가로는 좌우로, 세로는 위아래로 나눈다
+inline void weatherText(Canvas &g, const Model &m, const Tone &c) {
+  bool land = wide(g.width(), g.height());
+  header(g, m, "날씨", m.weatherAge, 5400, c);
+  int cx = land ? 64 : 67, top = land ? 46 : 54;
   char b[40];
   if (m.hasWeather) {
-    weatherIcon(g, m.code, m.day, wide ? 28 : 29, top);
     snprintf(b, sizeof b, "%.0f°", m.temp);
-    text(g, &F_BIG, TEXT, b, 129, top, lgfx::middle_right);
-    text(g, &F_BODY, TEXT, weatherName(m.code), cx, wide ? 82 : 96, lgfx::middle_center);
+    text(g, &F_BIG, c.text, b, 129, top, lgfx::middle_right, c.bg);
+    text(g, &F_BODY, c.text, weatherName(m.code), cx, land ? 82 : 96, lgfx::middle_center, c.bg);
     snprintf(b, sizeof b, "최고 %.0f°  최저 %.0f°", m.tmax, m.tmin);
-    text(g, &F_LABEL, SUB, b, cx, wide ? 104 : 118, lgfx::middle_center);
+    text(g, &F_LABEL, c.sub, b, cx, land ? 104 : 118, lgfx::middle_center, c.bg);
     snprintf(b, sizeof b, "습도 %d%%  비 %d%%", m.humidity, m.rainPct);
-    text(g, &F_LABEL, SUB, b, cx, wide ? 122 : 137, lgfx::middle_center);
+    text(g, &F_LABEL, c.sub, b, cx, land ? 122 : 137, lgfx::middle_center, c.bg);
   } else {
-    text(g, &F_BODY, TEXT, m.wifi ? "불러오는 중" : m.wifiFailed ? "연결 실패" : "연결 대기 중", cx, 72, lgfx::middle_center);
-    if (m.wifiFailed) text(g, &F_LABEL, SUB, "BOOT 5초 = 설정", cx, 94, lgfx::middle_center);
+    text(g, &F_BODY, c.text, m.wifi ? "불러오는 중" : m.wifiFailed ? "연결 실패" : "연결 대기 중", cx, 72, lgfx::middle_center, c.bg);
+    if (m.wifiFailed) text(g, &F_LABEL, c.sub, "BOOT 5초 = 설정", cx, 94, lgfx::middle_center, c.bg);
   }
-  if (wide) pressureCard(g, m, 136, 26, 98, 103);
-  else pressureCard(g, m, 6, 156, 123, 78);
+  pressure(g, m, CARD_BOX[land], c);
+}
+// 날씨 화면에 보이는 값 전부. 이것이 그대로면 글자를 다시 그리지 않는다
+inline std::string weatherKey(const Model &m) {
+  char b[120];
+  snprintf(b, sizeof b, "%d:%d %.0f %.0f %.0f %d %d %d %.0f %.1f %d%d%d ", m.hour, m.minute, m.temp, m.tmax, m.tmin, m.code, m.humidity, m.rainPct, m.hpa, m.hpaDelta3h, m.hasWeather, m.wifi, m.wifiFailed);
+  return b + (m.weatherAge != NEVER && m.weatherAge > 5400 ? age(m.weatherAge) : "");
+}
+// 움직이는 날씨 화면의 한 띠. text는 INK로 그린 weatherText를 담은 것
+inline void weatherBand(const paint::Band &b, const Model &m, const Overlay &text, float t) {
+  bool land = wide(b.w, b.h);
+  const int *c = CARD_BOX[land];
+  sky::draw(b, sky::kindOf(m.code), m.day, t, land ? 30 : 31, land ? 47 : 55);
+  paint::plate(b, c[0], c[1], c[2], c[3], 10, 0x060A12, 0.34f);
+  text.blend(b);
+}
+
+inline void weather(Canvas &g, const Model &m, float t = 0) {
+  if (!m.hasWeather) {
+    bool land = wide(g.width(), g.height());
+    const int *c = CARD_BOX[land];
+    clear(g);
+    g.fillRoundRect(c[0], c[1], c[2], c[3], 10, rgb(g, CARD));
+    return weatherText(g, m, PAPER);
+  }
+  Overlay o;
+  g.fillScreen(0);
+  weatherText(g, m, INK);
+  o.capture(g);
+  weatherBand(whole(g), m, o, t);
 }
 
 enum Screen { STOCKS, TASKS, WEATHER };
 // 중계 서버를 넣지 않은 보드는 주가와 진행률이 없으니 어느 자세든 날씨만 보여 준다
-inline void draw(Canvas &g, const Model &m, Screen s, int page) {
-  if (!m.feedSet || s == WEATHER) weather(g, m);
+inline Screen shownScreen(const Model &m, Screen s) { return m.feedSet ? s : WEATHER; }
+inline int shownPage(const Model &m, Screen s, int page) { return s == WEATHER || m.feedAge == NEVER ? 0 : page % (s == STOCKS ? stockPages(m) : taskPages(m)); }
+inline void draw(Canvas &g, const Model &m, Screen s, int page, float t = 0) {
+  s = shownScreen(m, s);
+  if (s == WEATHER) weather(g, m, t);
   else if (s == STOCKS) stocks(g, m, page);
   else tasks(g, m, page);
 }

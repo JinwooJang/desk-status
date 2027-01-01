@@ -21,13 +21,52 @@ static Orient orient;
 static PressureTrend trend;
 static Config config;
 static float hpa = NAN;
+constexpr int BRIGHT = 200;
+
+static uint16_t *sheet[2];  // 전환할 때 쓰는 앞 화면과 다음 화면(PSRAM). 없으면 전환 없이 바로 바뀐다
+
+// 지금 화면에 무엇이 나와 있는지. 바뀌면 바뀐 것에 맞는 전환을 고른다
+struct View {
+  int screen = -1, page = 0, rotation = 1, sky = -1;  // screen -1: 모름(바로 그린다), sky: 움직이는 날씨의 종류와 낮밤, -1이면 멈춘 화면
+  bool operator==(const View &o) const { return screen == o.screen && page == o.page && rotation == o.rotation && sky == o.sky; }
+};
+constexpr int HOLD = 10;  // BOOT를 누르고 있을 때의 안내
 
 static void setRotation(int r) {
   bool landscape = r & 1;
+  lcd.waitDMA();  // 아직 보내는 중인 그림 위에 그리지 않게
   canvas.setBuffer(frame, landscape ? 240 : 135, landscape ? 135 : 240, 16);
   lcd.setRotation(r);
 }
 static void show() { lcd.startWrite(); canvas.pushSprite(&lcd, 0, 0); lcd.endWrite(); }
+
+// 초당 60장에 맞춰 기다렸다가 지금 시각(마이크로초)을 돌려준다
+constexpr int64_t STEP = 16667;
+static int64_t tick = 0;  // 마지막으로 장을 내보낸 시각
+static uint32_t pace() {
+  tick += STEP;
+  int64_t left = tick - esp_timer_get_time();
+  if (left < -STEP || left > STEP) tick = esp_timer_get_time();  // 많이 늦었으면 따라잡으려 하지 않는다
+  static int busy = 0;
+  if (left < 1000 && ++busy >= 16) { busy = 0; delay(1); }  // 쉴 틈이 없어도 다른 태스크가 밀리지 않게
+  while ((left = tick - esp_timer_get_time()) > 0) if (left > 2000) { busy = 0; delay(1); } else delayMicroseconds(left);
+  return micros();
+}
+// 한 장을 세 띠로 나눠, 앞 띠를 보내는 동안 다음 띠를 그린다. 한 장을 보내는 데만 13ms라 이렇게 겹쳐야 버퍼 하나로 60장이 나온다.
+// draw(띠, 하늘의 시각). 시각은 한 장 안에서 같아야 띠 사이가 어긋나지 않는다. 끝나면 frame에는 지금 보이는 그림이 그대로 남는다
+template <class F> static uint32_t beam(F draw) {
+  uint32_t at = 0;
+  float t = ((tick + STEP) % (int64_t)(sky::LOOP * 1000000)) / 1e6f;
+  int w = canvas.width(), h = canvas.height(), rows = h / 3;
+  for (int i = 0; i < 3; i++) {
+    paint::Band b{frame + i * rows * w, w, h, i * rows, (i + 1) * rows};
+    draw(b, t);
+    lcd.waitDMA();
+    if (!i) at = pace();
+    lcd.pushImageDMA(0, b.y0, w, rows, (lgfx::swap565_t *)b.px);
+  }
+  return at;
+}
 
 static void waitRelease() {
   while (board::pressed()) delay(10);
@@ -72,40 +111,36 @@ static void calibrate() {
 // 한 장을 보내는 데 13ms(40MHz)가 걸려서, 메모리가 되면 버퍼 두 개로 보내는 동안 다음 장을 그린다.
 // BOOT 짧게: 다음 장면 · 1초: 끝내기
 static void animate(int rotation) {
-  constexpr uint32_t STEP = 16667;
-  uint16_t *buf[2] = {frame, nullptr}, *page[2];
+  uint16_t *buf[2] = {frame, nullptr};
+  if (rotation != 3) rotation = 1;
+  setRotation(rotation);
   if (heap_caps_get_free_size(MALLOC_CAP_DMA) > sizeof frame + 50000) buf[1] = (uint16_t *)heap_caps_malloc(sizeof frame, MALLOC_CAP_DMA);
   anim::Show show;
   Model m = net::snapshot();
   m.hpa = hpa;
   for (int i = 0; i < 2; i++) {
-    show.pages[i] = page[i] = (uint16_t *)heap_caps_malloc(sizeof frame, MALLOC_CAP_SPIRAM);
-    if (!page[i]) continue;
-    canvas.setBuffer(page[i], anim::W, anim::H, 16);
+    if (!(show.pages[i] = sheet[i])) continue;
+    canvas.setBuffer(sheet[i], anim::W, anim::H, 16);
     anim::drawPage(canvas, i, m);
   }
-  if (rotation != 3) rotation = 1;
-  lcd.setRotation(rotation);
-  lcd.startWrite();
   float gx = 0, gy = 1;
   int cur = 0, frames = 0, fps = 0;
-  uint32_t start = millis(), next = micros(), sent = next, began = next, second = next, drawUs = 0, downAt = 0;
+  uint32_t start = millis(), sent = micros(), began = sent, second = sent, drawUs = 0, downAt = 0;
   bool first = true;
-  show.enter(portal::demo.scene);
+  auto enter = [&](int scene) { lcd.waitDMA(); canvas.setBuffer(frame, anim::W, anim::H, 16); show.enter(scene, m, canvas); began = second = micros(); frames = fps = 0; first = true; };
+  enter(portal::demo.scene);
   while (portal::demo.on && millis() - start < 300000) {
     if (board::pressed()) { if (!downAt) downAt = millis() | 1; else if (millis() - downAt > 1000) break; }
     else if (downAt) { if (millis() - downAt > 30) portal::demo.next = true; downAt = 0; }
     int scene = portal::demo.scene;
     uint32_t now = micros();
-    if (portal::demo.next || now - began > anim::SCENE_S * 1e6f || !show.has(scene)) {
+    if (portal::demo.next || now - began > anim::seconds(scene) * 1e6f || !show.has(scene)) {
       portal::demo.next = false;
       console.printf("anim %d: %.1f fps, worst %.1f ms, draw %u us, %s\n", scene, portal::demo.stat[scene].fps, portal::demo.stat[scene].worst, (unsigned)drawUs, buf[1] ? "two buffers" : "one buffer");
       do scene = (scene + 1) % anim::SCENES; while (!show.has(scene));
       portal::demo.scene = scene;
-      show.enter(scene);
-      began = second = now;
-      frames = fps = 0;
-      first = true;
+      enter(scene);
+      now = micros();
     }
     float x, y, z;
     if (scene == anim::BALLS && imu.read(x, y, z)) {
@@ -114,29 +149,28 @@ static void animate(int rotation) {
       gx += (a - gx) * 0.4f;
       gy += (b - gy) * 0.4f;
     }
-    canvas.setBuffer(buf[cur], anim::W, anim::H, 16);
-    show.draw(canvas, scene, (now - began) / 1e6f, first ? STEP / 1e6f : (now - sent) / 1e6f, gx, gy, m, fps);
-    drawUs = micros() - now;
-    lcd.waitDMA();
-    next += STEP;
-    if ((int32_t)(micros() - next) > (int32_t)STEP) next = micros();  // 많이 늦었으면 따라잡으려 하지 않는다
-    for (int32_t left; (left = next - micros()) > 0;) if (left > 2000) delay(1); else delayMicroseconds(left);
-    now = micros();
-    lcd.pushImageDMA(0, 0, anim::W, anim::H, (lgfx::swap565_t *)buf[cur]);
-    if (buf[1]) cur ^= 1; else lcd.waitDMA();
+    float t = (now - began) / 1e6f;
+    if (scene == anim::SKY_SCENE) now = beam([&](const paint::Band &b, float) { show.sky(b, t, m); });  // 실제 날씨 화면과 같은 방법
+    else {
+      canvas.setBuffer(buf[cur], anim::W, anim::H, 16);
+      show.draw(canvas, scene, t, first ? 1 / 60.0f : (now - sent) / 1e6f, gx, gy, fps);
+      drawUs = micros() - now;
+      lcd.waitDMA();
+      now = pace();
+      lcd.pushImageDMA(0, 0, anim::W, anim::H, (lgfx::swap565_t *)buf[cur]);
+      if (buf[1]) cur ^= 1; else lcd.waitDMA();
+    }
     anim::Stat &s = portal::demo.stat[scene];
     if (!first) { s.worst = fmaxf(s.worst, (now - sent) / 1000.0f); frames++; }
     else { s.worst = 0; second = now; }
     first = false;
     sent = now;
     if (now - second >= 1000000) { s.fps = frames * 1e6f / (now - second); fps = s.fps + 0.5f; frames = 0; second = now; }
-    if (!(frames & 15)) delay(1);  // 다른 태스크가 밀리지 않게
   }
   lcd.waitDMA();
-  lcd.endWrite();
   portal::demo.on = false;
   waitRelease();
-  for (uint16_t *p : {buf[1], page[0], page[1]}) free(p);
+  free(buf[1]);
   canvas.setBuffer(frame, anim::W, anim::H, 16);
 }
 
@@ -166,12 +200,14 @@ void setup() {
   board::begin();
   lcd.init();
   lcd.fillScreen(0);
+  lcd.startWrite();  // 이 선에는 화면만 있으니 계속 잡고 있는다
+  for (auto &p : sheet) p = (uint16_t *)heap_caps_malloc(sizeof frame, MALLOC_CAP_SPIRAM);
   setRotation(1);
   bool fonts = loadFonts();
   bool imuOk = imu.begin(), baroOk = baro.begin();
   ui::check(canvas, imuOk, imu.addr, baroOk, baro.addr, ESP.getPsramSize() / 1024, FW_VERSION);
   show();
-  board::backlight(200);
+  board::backlight(BRIGHT);
   console.printf("desk-status %s, fonts %d, imu 0x%02X, bmp280 0x%02X, psram %u, flash %u\n", FW_VERSION, fonts, imu.addr, baro.addr,
                 (unsigned)ESP.getPsramSize(), (unsigned)ESP.getFlashChipSize());
   for (uint32_t t = millis(); millis() - t < 4000 && !board::pressed();) delay(20);
@@ -197,23 +233,67 @@ static void led(const Model &m) {
   rgbLedWrite(board::PIN_LED, c >> 16, c >> 8 & 255, c & 255);
 }
 
+// 데이터와 보기가 바뀌었을 때 화면을 맞춘다. 움직이는 날씨는 여기서 글자만 준비하고 loop가 계속 그린다
+static void refresh(const Model &m, const View &v, View &shown, ui::Overlay &ink, std::string &key) {
+  bool moved = !(v == shown), plain = shown.screen < 0 || shown.screen >= HOLD || v.screen >= HOLD;
+  bool turn = moved && !plain && v.rotation != shown.rotation;
+  bool blend = moved && !plain && !turn && sheet[0] && sheet[1];
+  std::string now = v.sky < 0 ? "" : ui::weatherKey(m);
+  if (v.sky >= 0 && !moved && now == key) return;
+  if (turn) for (int i = 9; i >= 0; i--) { board::backlight(BRIGHT * i * i / 100); delay(12); }  // 어두워진 사이에 방향을 바꾼다
+  lcd.waitDMA();
+  if (blend) memcpy(sheet[0], frame, sizeof frame);
+  setRotation(v.rotation);
+  if (v.sky >= 0) {
+    canvas.fillScreen(0);
+    ui::weatherText(canvas, m, ui::INK);
+    ink.capture(canvas);
+  } else if (v.screen >= HOLD) ui::hold(canvas, v.screen - HOLD);
+  else ui::draw(canvas, m, (ui::Screen)v.screen, v.page);
+  auto next = [&](const paint::Band &b, float t) {
+    if (v.sky >= 0) ui::weatherBand(b, m, ink, t);
+    else memcpy(b.px, sheet[1] + b.y0 * b.w, b.w * (b.y1 - b.y0) * 2);
+  };
+  if (blend) {
+    bool sideways = v.sky < 0 && v.screen == shown.screen && v.page != shown.page;  // 같은 화면의 다음 쪽은 옆으로, 나머지는 겹쳐서
+    if (v.sky < 0) memcpy(sheet[1], frame, sizeof frame);
+    uint32_t from = micros(), span = sideways ? 450000 : 350000;
+    for (float k = 0; k < 1;) {
+      k = fminf(1, (micros() - from + 16667) / (float)span);
+      if (sideways) { float e = 1 - (1 - k) * (1 - k) * (1 - k); beam([&](const paint::Band &b, float) { paint::slide(b, sheet[0], sheet[1], b.w * e + 0.5f); }); }
+      else beam([&](const paint::Band &b, float t) { next(b, t); paint::fade(b, sheet[0], k * 32 + 0.5f); });
+    }
+  } else if (v.sky < 0) show();
+  if (turn) for (int i = 1; i <= 16; i++) {
+    if (v.sky >= 0) beam(next); else delay(14);
+    board::backlight(BRIGHT * i * i / 256);
+  }
+  shown = v;
+  key = now;
+}
+
 void loop() {
   static int rotation = 1, page = 0, holding = 0;
   static ui::Screen screen = ui::STOCKS;
   static Pose pose = POSE_UNKNOWN;
-  static uint32_t downAt = 0, drawnAt = 0, pageAt = 0, baroAt = 0;
+  static uint32_t downAt = 0, drawnAt = 0, pageAt = 0, baroAt = 0, imuAt = 0;
   static bool down = false, dirty = true;
+  static Model m;
+  static View shown;
+  static ui::Overlay ink;
+  static std::string key;
   uint32_t now = millis();
 
   if (portal::take(config)) dirty = true;
   if (portal::demo.on) {
     animate(rotation);
     pageAt = now = millis();
+    shown = {};
     dirty = true;
   }
 
   float x, y, z;
-  if (imu.read(x, y, z)) {
+  if (now - imuAt >= 30 && (imuAt = now, imu.read(x, y, z))) {
     Pose p = orient.update(x, y, z, now);
     if (p != POSE_UNKNOWN && p != pose) {
       console.printf("pose %d: %.2f %.2f %.2f\n", p, x, y, z);
@@ -242,6 +322,7 @@ void loop() {
     if (level != holding) { holding = level; dirty = true; }
   } else if (down) {
     down = false;
+    if (holding) shown = {};
     if (holding == 2) setupWifi();
     if (holding == 1) {
       if (imu.addr) calibrate();
@@ -260,14 +341,18 @@ void loop() {
   if (dirty || now - drawnAt > 1000) {
     dirty = false;
     drawnAt = now;
-    Model m = net::snapshot();
+    m = net::snapshot();
     m.hpa = hpa;
     if (trend.ready() && !isnan(hpa)) m.hpaDelta3h = trend.delta(hpa);
-    setRotation(rotation);
-    if (holding) ui::hold(canvas, holding);
-    else ui::draw(canvas, m, screen, page);
-    show();
+    View v;
+    v.rotation = rotation;
+    v.screen = ui::shownScreen(m, screen);
+    v.page = ui::shownPage(m, (ui::Screen)v.screen, page);
+    if (v.screen == ui::WEATHER && m.hasWeather) v.sky = sky::kindOf(m.code) * 2 + m.day;
+    if (holding) { v.screen = HOLD + holding; v.page = 0; v.sky = -1; }
+    refresh(m, v, shown, ink, key);
     led(m);
   }
-  delay(30);
+  if (shown.sky >= 0) beam([&](const paint::Band &b, float t) { ui::weatherBand(b, m, ink, t); });
+  else delay(30);
 }

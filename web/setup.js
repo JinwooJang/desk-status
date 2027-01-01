@@ -33,7 +33,7 @@ const style = box => {
 
 export async function demo(box, ask) {
   style(box);
-  box.innerHTML = `<h3>애니메이션 시험</h3><p>보드 화면에서 다섯 장면이 10초씩 나와요. 보드를 기울이면 공이 굴러요.</p>
+  box.innerHTML = `<h3>애니메이션 시험</h3><p>보드 화면에서 다섯 장면이 차례로 나와요. 보드를 기울이면 공이 굴러요. 마지막 장면은 실제 날씨 화면을 맑음부터 눈, 뇌우, 밤하늘까지 보여 줘요.</p>
 <div class="nets rows"></div>
 <button type="button" class="save next">다음 장면</button><button type="button" class="copy">결과 복사</button><p class="say" role="status"></p>
 <p>60장에 가까울수록 부드러워요. 가장 긴 간격이 17ms 안팎이면 한 번도 안 끊긴 거예요. 글자가 비스듬히 잘려 보이는 것은 숫자로 안 나오니 눈으로 봐 주세요.</p>`;
